@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+    if [ -e /etc/ppp/ip-up.d/90-zjunet-ng ]; then
+        echo "NG owns a live PPP hook. Roll back migration before removing this package." >&2
+        exit 1
+    fi
+    if [ -f /etc/zjunet-ng/transaction ]; then
+        echo "Finish or roll back the pending zjunet-ng operation first." >&2
+        exit 1
+    fi
+    systemctl disable --now zjunet-ng.timer >/dev/null 2>&1 || true
+fi
+exit 0

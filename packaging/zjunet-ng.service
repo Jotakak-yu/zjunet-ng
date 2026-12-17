@@ -1,0 +1,14 @@
+[Unit]
+Description=ZJUNET NG guarded link check
+After=network-online.target
+ConditionPathExists=/etc/zjunet-ng/profile.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/zjunet-ng _tick
+UMask=0077
+LimitCORE=0
+PrivateTmp=yes
+ProtectHome=yes
+NoNewPrivileges=yes
+TimeoutStartSec=100

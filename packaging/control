@@ -1,0 +1,10 @@
+Package: zjunet-ng
+Version: 0.1.0
+Architecture: all
+Section: net
+Priority: optional
+Maintainer: zjunet-ng contributors <Jotakak-yu@users.noreply.github.com>
+Depends: python3 (>= 3.11), systemd (>= 252), xl2tpd, ppp, iproute2, network-manager, curl, ca-certificates, procps
+Description: Native wired ZJU L2TP management and guarded recovery
+ Manage a single campus link, encrypted credentials and safe legacy migration.
+ No network setting is applied during package installation.
