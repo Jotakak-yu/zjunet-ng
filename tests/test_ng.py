@@ -99,6 +99,8 @@ class Policy(unittest.TestCase):
 
     def test_race(self):
         with (
+            patch("handover.sample"),
+            patch("handover.busy", return_value=False),
             patch.object(g, "inspect", side_effect=["offline", "online"]),
             patch.object(c, "readj", return_value={}),
             patch.object(g, "decide", return_value=("recover", {})),

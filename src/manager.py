@@ -108,6 +108,8 @@ def source():
     )
     refs = []
     for f in c.DROP.glob("*.conf"):
+        if f.name == "98-zjunet-ng-selected.conf":
+            continue
         raw = c.secure(f, False)
         refs.extend(
             re.findall(
@@ -128,8 +130,15 @@ def match(p):
     return f
 
 
-def verify(p):
+def verify(p, expected=None):
+    import handover as h
+
     f = match(p)
+    selected = h.choice()
+    if expected is not None:
+        f = expected
+    elif selected:
+        f = h.keyfile(selected)
     c.require(c.healthy(p), "未通过 PPP、物理路径或 HTTPS 验证")
     pid = c.pids("pppd")[0]
     runtime = Path("/proc", str(pid), "root") / c.RUNTIME.lstrip("/")

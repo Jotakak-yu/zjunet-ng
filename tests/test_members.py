@@ -60,6 +60,8 @@ class Access(unittest.TestCase):
 
         d = Path(exitstack.enter_context(tempfile.TemporaryDirectory()))
         sub(c, "ROOT", d)
+        sub(b.h, "RUN", d / "job")
+        sub(b.h, "SELECT", d / "choice")
         sub(c, "STATE", d)
         sub(b, "BASE", d / "members")
         sub(b, "LEASE", d / "lease")
@@ -143,23 +145,35 @@ class Access(unittest.TestCase):
     def test_free_launch(self):
         with (
             patch.object(b, "idle", return_value=True),
-            patch.object(c, "wired", return_value=True),
-            patch.object(c, "missing", return_value=[]),
-            patch.object(c, "get", side_effect=["1", ""]),
-            patch.object(c, "routes", return_value=[{}]),
-            patch.object(b, "guest_state", side_effect=[False, True]),
-            patch.object(c, "service", return_value="inactive"),
-            patch.object(b, "belongs", return_value=True),
-            patch.object(c, "ppp_addresses", return_value=["192.0.2.1"]),
-            patch.object(m, "fix"),
-            patch.object(c, "via", return_value="ppp0"),
-            patch.object(c, "probe", return_value=[200, 0]),
+            patch.object(b.h, "enqueue", return_value="queued") as submit,
         ):
-            b.operate(self.a, {"op": "connect"})
-        self.assertEqual(b.lease(), self.a)
-        self.assertEqual(self.r.call_args.args[0], "systemd-run")
-        self.assertNotIn("TestOnly", str(self.r.call_args))
-        self.assertIn("--unit=" + b.GUEST, self.r.call_args.args)
+            self.assertEqual(b.operate(self.a, {"op": "connect"}), "queued")
+            self.assertEqual(submit.call_args.args[1:], (self.a, "idle"))
+
+    def test_switch_needs_evidence(self):
+        with (
+            patch.object(b.h, "qualify", side_effect=c.Error("healthy")),
+            patch.object(b.h, "enqueue") as submit,
+        ):
+            with self.assertRaises(c.Error):
+                b.operate(self.a, {"op": "switch"})
+            submit.assert_not_called()
+
+    def test_active_owner_protected(self):
+        with (
+            patch.object(b.h, "choice", return_value=self.a),
+            patch.object(b.h, "enqueue", return_value="queued") as submit,
+        ):
+            for op in ["edit", "delete", "disable"]:
+                args = {"op": op}
+                if op == "edit":
+                    args["raw"] = self.data
+                with self.assertRaises(c.Error):
+                    b.operate(self.a, args)
+            with self.assertRaises(c.Error):
+                b.operate(self.b, {"op": "disconnect"})
+            self.assertEqual(b.operate(self.a, {"op": "disconnect"}), "queued")
+            self.assertEqual(submit.call_args.args[1:], (None, "release"))
 
 
 if __name__ == "__main__":

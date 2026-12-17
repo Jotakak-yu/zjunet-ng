@@ -1,6 +1,10 @@
 #!/bin/sh
 set -eu
 if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+    if [ -f /etc/systemd/system/xl2tpd.service.d/98-zjunet-ng-selected.conf ] || [ -e /run/zjunet-ng-switch/pending ] || [ -e /run/zjunet-ng-switch/request ]; then
+        echo "Restore the base uplink and finish any pending handover before removal." >&2
+        exit 1
+    fi
     if [ -e /etc/ppp/ip-up.d/90-zjunet-ng ]; then
         echo "NG owns a live PPP hook. Roll back migration before removing this package." >&2
         exit 1

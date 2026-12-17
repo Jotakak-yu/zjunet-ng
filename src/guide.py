@@ -65,6 +65,7 @@ GROUPS = {
             ("vpn connect", "连接，已在线时保持原会话  (-c)", "admin"),
             ("vpn disconnect", "临时断开并暂停巡检恢复  (-d)", "apply"),
             ("vpn reconnect", "立即断开并重新拨号", "apply"),
+            ("vpn restore", "切回原有拨号账号，会中断外网", "apply"),
             ("auto on", "打开开机拨号", "admin"),
             ("auto off", "关闭开机拨号，不立即断线", "admin"),
         ],
@@ -127,9 +128,10 @@ PERSONAL = {
         "个人拨号  ·  v",
         [
             ("vpn status", "查看共享出口是否空闲", "read"),
-            ("vpn connect", "空闲时用本人账号拨号，整机共用 (-c)", "self"),
-            ("vpn disconnect", "断开本人发起的共享会话 (-d)", "self"),
-            ("vpn reconnect", "重拨管理员会话", "apply"),
+            ("vpn connect", "空闲时用本人账号为全机拨号并设为首选 (-c)", "self"),
+            ("vpn switch", "持续故障时换到本人账号并设为首选", "self"),
+            ("vpn disconnect", "退出本人共享，尝试恢复原有账号 (-d)", "self"),
+            ("vpn reconnect", "重拨整机基础连接", "apply"),
             ("auto on", "开启系统拨号自启", "admin"),
             ("auto off", "关闭系统拨号自启", "admin"),
         ],
@@ -177,7 +179,7 @@ def helptext(topic=None):
         if topic:
             if os.geteuid() != 0 and group in PERSONAL:
                 lines.append(
-                    "\n普通登录用户无需 sudo。删除自己的账号前请先用 vpn disconnect --apply 断开本人会话。\n个人账号拨号后全机共用，无法抢占或断开别人的连接。管理员命令请看 sudo zjunet-ng "
+                    "\n个人凭据由本人管理，供全机使用时不可编辑或删除。退出用 vpn disconnect --apply。\n故障至少 5 分钟后可用 vpn switch --apply，验证成功后全机共享且重启仍优先。\n健康时不可抢占。管理命令请看 sudo zjunet-ng "
                     + group
                     + " --help。"
                 )

@@ -37,7 +37,7 @@ def decide(status, old, now):
     )
 
 
-def inspect(p):
+def inspect(p, strict_probe=False):
     dev = p["ppp"]
     if (
         (c.ROOT / "account-off.json").exists()
@@ -83,7 +83,7 @@ def inspect(p):
     codes = c.probe(dev)
     if c.ok(codes):
         return "online"
-    if p["mode"] != "rescue" or any(codes):
+    if (p["mode"] != "rescue" and not strict_probe) or any(codes):
         return "probe-failed"
     if not all(
         c.get("getent", "ahostsv4", host)
@@ -112,9 +112,17 @@ def fingerprint(dev):
 
 
 def tick(p, apply=False):
+    import handover as h
+
     key = c.STATE / "health.json"
     old = c.readj(key)
-    status = inspect(p)
+    status = inspect(p, strict_probe=apply and p["mode"] in ("safe", "rescue"))
+    if apply and p["mode"] in ("safe", "rescue"):
+        h.sample(p, status)
+        if h.busy():
+            return
+    if status == "stalled" and p["mode"] != "rescue":
+        status = "probe-failed"
     if status == "stalled":
         rx, pids = fingerprint(p["ppp"])
         if not rx or (old.get("rx"), old.get("pids")) != (rx, pids):

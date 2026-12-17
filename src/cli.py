@@ -15,6 +15,7 @@ import guard
 import accounts
 import guide
 import members
+import handover as h
 from ipaddress import IPv4Address
 import legacy
 import manager as m
@@ -55,7 +56,7 @@ def parser():
     q = argparse.ArgumentParser(
         prog="zjunet-ng",
         description="Debian 有线校园网 · 默认预检，修改操作使用 sudo",
-        epilog="vpn connect|disconnect|reconnect   user add|edit|list|delete   watch status|observe|safe|rescue|off|check   auto on|off   rollback credentials|migration|legacy|adopt",
+        epilog="vpn status|connect|disconnect|switch|reconnect|restore   user add|edit|list|delete   watch status|observe|safe|rescue|off|check   auto on|off   rollback credentials|migration|legacy|adopt",
     )
     q.add_argument(
         "verb",
@@ -81,6 +82,8 @@ def parser():
             "_route",
             "_undo",
             "_member",
+            "_switch",
+            "_recover",
         ],
     )
     q.add_argument("action", nargs="?")
@@ -167,8 +170,8 @@ def dispatch(a):
             )
         else:
             c.require(
-                w in ("connect", "disconnect", "status"),
-                "个人会话请用 vpn status、connect 或 disconnect",
+                w in ("connect", "disconnect", "status", "switch"),
+                "个人会话请用 vpn status、connect、switch 或 disconnect",
             )
             if w == "status":
                 w = "session"
@@ -176,6 +179,7 @@ def dispatch(a):
         return
     if v == "vpn" and w == "status":
         show(c.report())
+        print(h.status(None))
         return
     if v == "dns":
         c.require(not a.apply, "dns 仅查询，不更改系统 DNS")
@@ -220,7 +224,18 @@ def dispatch(a):
     c.folder(c.ROOT)
     c.folder(c.STATE)
     lock = (c.STATE / "lock").open("a")
-    fcntl.flock(lock, fcntl.LOCK_EX if v == "_undo" else fcntl.LOCK_EX | fcntl.LOCK_NB)
+    fcntl.flock(
+        lock,
+        fcntl.LOCK_EX
+        if v in ("_undo", "_switch", "_recover")
+        else fcntl.LOCK_EX | fcntl.LOCK_NB,
+    )
+    if v == "_switch":
+        h.worker()
+        return
+    if v == "_recover":
+        h.recover()
+        return
     if v == "_undo":
         if m.PENDING.exists():
             if c.secure(m.PENDING) == b"edit":
@@ -236,6 +251,25 @@ def dispatch(a):
             if f.exists()
             else "无记录"
         )
+        return
+    if h.busy():
+        if v == "_tick":
+            h.repair_job()
+            return
+        raise c.Error("换号事务尚未结束")
+    if h.choice():
+        if v == "vpn" and w == "restore":
+            c.require(a.apply, "切回原有拨号账号将影响整机联网，确认加 --apply")
+            print(h.enqueue(c.managed(), None, "release"))
+            return
+        c.require(
+            v in ("_tick", "verify")
+            or (v == "watch" and w in (None, "status", "check"))
+            or (v == "user" and w == "list"),
+            "个人账号正在提供整机出口。如需改动基础配置，先执行 sudo zjunet-ng vpn restore --apply",
+        )
+    elif v == "vpn" and w == "restore":
+        print("当前已使用原有拨号账号")
         return
     if members.LEASE.exists() and members.guest_state():
         if v == "_tick":

@@ -1,0 +1,15 @@
+[Unit]
+Description=ZJUNET NG verified change of shared uplink
+After=network-online.target
+ConditionPathExists=/run/zjunet-ng-switch/request
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/zjunet-ng _switch
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+TimeoutStartSec=285s
+TimeoutStopSec=12s

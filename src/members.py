@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Small local RPC boundary. No caller-provided command, UID, pathname or unit."""
 
-import fcntl, hashlib, json, pwd, re, socket, struct, time
+import fcntl, hashlib, json, pwd, re, socket, struct
 from pathlib import Path
 import core as c
 import manager as m
 import accounts as a
+import handover as h
 
 SOCK = "/run/zjunet-ng-members.sock"
 GUEST = "zjunet-ng-guest.service"
-CRED = "/run/credentials/" + GUEST + "/ppp"
 LEASE = Path("/run/zjunet-ng-lease.json")
 BASE = c.ROOT / "members"
 ACTIONS = {
@@ -23,6 +23,7 @@ ACTIONS = {
     "connect",
     "disconnect",
     "session",
+    "switch",
 }
 
 
@@ -109,86 +110,6 @@ def disconnect(key):
     LEASE.unlink(missing_ok=True)
 
 
-def belongs():
-    ids = c.pids("pppd")
-    if len(ids) != 1:
-        return False
-    d = Path("/proc", str(ids[0]))
-    try:
-        return (
-            CRED.encode() in (d / "cmdline").read_bytes().split(b"\0")
-            and GUEST.encode() in (d / "cgroup").read_bytes()
-        )
-    except OSError:
-        return False
-
-
-def launch(p, key, f):
-    c.require(idle(), "共享出口已占用或正在恢复，未执行拨号")
-    c.require(c.wired(p) and not c.missing(p), "有线管理路径不完整")
-    c.require(
-        c.get("cat", "/sys/class/net/" + p["lan"] + "/carrier") == "1", "物理网卡未连接"
-    )
-    c.require(
-        not c.get("ss", "-H", "-una", "sport", "=", "1701"), "L2TP 端口已有使用者"
-    )
-    c.require(len(c.routes("show", "default")) == 1, "默认路由有冲突")
-    last = c.readj(c.STATE / "guest-last.json")
-    now = int(time.time())
-    c.require(now - last.get("time", 0) >= 90, "共享拨号冷却中，90 秒后重试")
-    c.dump(c.STATE / "guest-last.json", {"time": now})
-    config = BASE / "guest.conf"
-    c.save(config, m.lac(p["lns"]).replace(c.RUNTIME.encode(), CRED.encode()))
-    c.require(idle(), "出口状态已变化")
-    c.dump(LEASE, {"owner": key})
-    try:
-        c.run(
-            "systemd-run",
-            "--quiet",
-            "--collect",
-            "--unit=" + GUEST,
-            "--service-type=exec",
-            "-p",
-            "LoadCredentialEncrypted=ppp:" + str(f),
-            "-p",
-            "UMask=0077",
-            "-p",
-            "LimitCORE=0",
-            "-p",
-            "RuntimeDirectory=zjunet-ng-guest",
-            "-p",
-            "RuntimeDirectoryMode=0700",
-            "-p",
-            "TimeoutStopSec=20s",
-            "/usr/sbin/xl2tpd",
-            "-D",
-            "-c",
-            str(config),
-            "-p",
-            "/run/zjunet-ng-guest/pid",
-            "-C",
-            "/run/zjunet-ng-guest/control",
-        )
-        end = time.monotonic() + 65
-        while time.monotonic() < end:
-            c.require(
-                guest_state() and c.service("ActiveState") == "inactive", "会话发生变化"
-            )
-            if belongs() and c.ppp_addresses(p["ppp"]):
-                m.fix(p)
-                if c.via("1.1.1.1") == p["ppp"] and c.ok(c.probe(p["ppp"])):
-                    return
-            time.sleep(2)
-        raise c.Error("未通过拨号验证，已请求回收个人会话")
-    except BaseException:
-        if lease() == key:
-            if guest_state():
-                disconnect(key)
-            else:
-                LEASE.unlink(missing_ok=True)
-        raise
-
-
 def operate(key, req):
     c.require(
         type(req) == dict and type(req.get("op")) == str and req["op"] in ACTIONS,
@@ -204,14 +125,20 @@ def operate(key, req):
     c.folder(BASE)
     f = BASE / (key + ".cred")
     off = BASE / (key + ".disabled")
-    active = owner() == key
+    selected = h.choice()
+    active = selected == key or owner() == key
     if op == "session":
+        if h.busy() or selected or (not active and not idle()):
+            return h.status(key)
         return (
             "本人会话"
             if active
             else ("空闲，可申请整机共享拨号" if idle() else "共享出口占用中或正在恢复")
         )
     if op == "disconnect":
+        if selected:
+            c.require(selected == key, "只能退出本人提供的共享连接")
+            return h.enqueue(p, None, "release")
         disconnect(key)
         return "已断开本人的共享拨号"
     if op in ("list", "show"):
@@ -228,6 +155,7 @@ def operate(key, req):
             + "  ·  "
             + ("本人会话" if active else "未拨号")
         )
+    c.require(not h.busy(), "正在处理换号，稍后再试")
     c.require(not active, "请先断开本人的共享会话")
     if op == "add":
         c.require(not f.exists(), "已有个人账号，请用 user edit")
@@ -254,10 +182,13 @@ def operate(key, req):
     if op == "enable":
         off.unlink(missing_ok=True)
         return "本人账号已启用，未拨号"
-    c.require(op == "connect" and not off.exists(), "本人账号已停用")
+    c.require(op in ("connect", "switch") and not off.exists(), "本人账号已停用")
     c.secure(f)
-    launch(p, key, f)
-    return "有线拨号成功，本机其他用户共享此出口"
+    if op == "switch":
+        h.qualify(p, h.MIN_DOWN)
+        return h.enqueue(p, key, "switch")
+    c.require(idle(), "共享出口已占用。仅持续故障时可用 vpn switch --apply")
+    return h.enqueue(p, key, "idle")
 
 
 def read(conn):
@@ -283,6 +214,11 @@ def serve():
                 # request would reset the stream before the client sees the denial.
                 req = read(conn)
             c.folder(c.STATE)
+            if type(req) == dict and req == {"op": "session"} and h.busy():
+                conn.sendall(
+                    json.dumps([True, "正在验证换号或回退，请稍后查询"]).encode()
+                )
+                return
             with (c.STATE / "lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 result = operate(key, req)
@@ -306,9 +242,12 @@ def client(op, apply=False, full=False):
     if op not in ("list", "show", "session") and not apply:
         print("仅预览。使用 --apply 确认个人操作。")
         if op == "connect":
-            print("仅在空闲时使用本人账号为全机提供外网，其他用户也会使用本人的额度。")
+            print("仅在空闲时为全机拨号。验证成功后持续使用本人额度，重启后仍优先。")
+        if op == "switch":
+            print("持续故障至少 5 分钟后才能切到本人账号。整机共享额度，重启仍优先。")
+            return client("session")
         if op == "disconnect":
-            print("仅能断开自己的拨号，会影响所有使用该出口的任务。")
+            print("退出本人的共享拨号并尝试恢复原有账号，可能中断整机外网。")
         if op == "delete":
             print("仅移除本人的本机账号，不影响其他人。")
         return

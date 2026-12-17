@@ -4,13 +4,14 @@
 
 ## 安装和状态
 
-### 0.2.0 的个人权限
+### 0.3.0 的共享出口与个人权限
 
-**不用 sudo 管理自己的校园网账号。加 sudo 后管理的是整机管理员账号。** 每个独立 Linux 登录用户可以保存一个个人账号，只有一个共享外网出口。管理员先完成原生配置和接管，再一次性启用本机服务。
+**校园网账号没有管理员等级。** sudo 是 Linux 的管理权限。每个独立 Linux 登录用户可保存一个个人账号，整机同时使用一个外网出口。原有拨号账号是接管或初始化时的整机配置，NG 不推断它归哪个 Linux 用户所有。不加 sudo 管本人凭据。加 sudo 维护原有配置、路由和服务。管理员先完成原生配置和接管，再一次性启用本机服务和安全巡检。
 
 ```bash
 sudo systemctl daemon-reload
 sudo systemctl enable --now zjunet-ng-members.socket
+sudo zjunet-ng watch safe
 ```
 
 普通用户可直接运行 `zjunet-ng user` 或 `zjunet-ng vpn` 选择菜单。常用命令如下，管理操作省略 --apply 可以预览。
@@ -22,17 +23,23 @@ sudo systemctl enable --now zjunet-ng-members.socket
 | `zjunet-ng user edit --apply` | 修改自己的离线凭据 |
 | `zjunet-ng user disable --apply` / `user enable --apply` | 仅停用、启用自己的凭据 |
 | `zjunet-ng user delete --apply` | 删除本人的本机密文，不需要编辑文件。在线时先断开自己的会话 |
-| `zjunet-ng vpn status` | 查看本人是否占用共享出口 |
-| `zjunet-ng vpn connect --apply` | 共享出口空闲时发起个人拨号。全机使用该账号的出口与额度 |
-| `zjunet-ng vpn disconnect --apply` | 仅断开自己发起的个人会话。这会中断当前共享外网 |
+| `zjunet-ng vpn status` | 查看共享出口来源、故障证据、冷却期或最近的换号结果 |
+| `zjunet-ng vpn connect --apply` | 仅在出口空闲且基础配置允许时申请使用本人账号 |
+| `zjunet-ng vpn switch` | 预览故障换号，查询当前是否满足条件 |
+| `zjunet-ng vpn switch --apply` | 确认愿意持续为全机提供网络，故障门槛达到后才申请换号 |
+| `zjunet-ng vpn disconnect --apply` | 仅本人能退出自己的共享，尝试恢复原有拨号账号。会中断外网 |
 
-管理员原生服务必须为 inactive，且无 PPP 进程、已有接口、L2TP 服务或冲突默认路由，才允许个人拨号。管理员在线、正在重拨或恢复期间，其他人不能抢占。个人会话通过独立的临时服务与专属控制管道运行，使用原生 redial，不替换管理员密文、开机服务或管理路由。共享出口有 90 秒发起冷却。个人会话不会随 SSH 注销自动断开，重启不会自动恢复个人会话。管理员进行网络维护时应先关闭个人入口，避免主动释放的出口被申请。需要管理员紧急收回时，可在维护窗口停止 zjunet-ng-guest.service。
+原版 vpn connect 枚举所有已配置的 LAC 并尝试将匹配的 PPP 接口加入等权多路径路由。NG 不做多拨或流量聚合，只维护一个共享出口。个人账号只归本人增删改查，成为首选后仍可查看，修改或删除之前要先退出共享。健康时不能抢占，账号不会因其他人保存凭据而自动被选中。
+
+- **先修复再换号。** 需要 xl2tpd 自启、巡检 safe 或 rescue 和可用的物理网卡及校内路由。只有链路持续消失、认证连续失败或有多重证据表明 PPP 已卡死时才计时。至少 6 次独立巡检且跨越 5 分钟才能换到申请人自己的账号。单站异常、单纯 DNS 故障、路由缺失、物理断线或手动暂停不会单独触发换号。重启、证据变化和采样间断会清零。普通用户无法指定别人的凭据。
+- **先验证再保存。** 使用独立的一次性 systemd 任务串行处理，受理不等于成功。用 vpn status 看结果。先用 /run 下的临时引用试拨，验证网络、出口和真实运行凭据后才写入开机首选。始终保留原有密文，失败尝试恢复之前的引用。换号会重拨，不能无缝保留已有 TCP 会话。个人提供者退出 SSH 后以及服务器重启后，仍由全机共享其额度。
+- **失效回退。** 最近验证成功的个人账号优先。连续故障至少 10 分钟后尝试原有账号。如果试拨也失败，保留上次验证成功的首选。每次试拨后冷却 10 分钟，不遍历其他用户的凭据。提供者主动退出时移除首选，即使原有账号无法联网也不强制继续使用退出者的凭据。管理员可在维护窗口用 `sudo zjunet-ng vpn restore --apply` 主动收回。维护前应关闭个人入口并检查首选状态，卸载或降级前应先恢复原有配置。
 
 服务仅监听本机 Unix 套接字。连接权限与操作授权分离。服务从 SO_PEERCRED 读取实际 UID，再核对登录 UID、/etc/passwd、UID_MIN 至 UID_MAX 和可登录 shell。禁止客户端指定 UID、单元名、文件路径、任意 PPP 指令和 LNS。共享同一 Linux UID 的人没有彼此隔离。移交或复用系统 UID、账号名和家目录前应先清理该用户的个人账号。root、等效 Docker 管理员及整机备份保管者仍需可信。停用个人入口用 `sudo systemctl disable --now zjunet-ng-members.socket`，它不会清除账号或中断现有会话。
 
 `zjunet-ng --help` 按功能分组列出命令。输入 `zjunet-ng help legacy` 查看上游参数对照。输入 `zjunet-ng user --help`、`zjunet-ng vpn --help` 或 `zjunet-ng watch --help` 查看分组示例。交互菜单中按 `?` 查看该组完整命令，按 `0` 返回。
 
-| 原版 | NG 0.2 |
+| 原版 | NG 0.3 |
 |---|---|
 | user / u | add、list、edit，新增 disable、enable、delete（别名 del、rm、remove） |
 | vpn / v | connect / -c、disconnect / -d、reconnect。断开和重拨需要 --apply |
@@ -43,14 +50,14 @@ sudo systemctl enable --now zjunet-ng-members.socket
 
 ```bash
 sh build.sh
-sudo dpkg -i ./zjunet-ng_0.2.0_all.deb
+sudo dpkg -i ./zjunet-ng_0.3.0_all.deb
 zjunet-ng
 zjunet-ng status
 zjunet-ng doctor --json
 zjunet-ng route
 ```
 
-先用 apt-get -s install ./zjunet-ng_0.2.0_all.deb 查看缺失依赖，避免在没有维护窗口时升级系统组件。此包不安装旧版脚本，不覆盖 /usr/bin/zjunet，安装时不开启巡检、不启动拨号。无参数进入菜单。修改系统需使用 sudo，凭据只在受信任终端中隐藏输入。原项目的历史代码在 legacy/，只供比对，不要运行其安装器或账号命令。
+先用 apt-get -s install ./zjunet-ng_0.3.0_all.deb 查看缺失依赖，避免在没有维护窗口时升级系统组件。此包不安装旧版脚本，不覆盖 /usr/bin/zjunet，安装时不开启巡检、不启动拨号。无参数进入菜单。修改系统需使用 sudo，凭据只在受信任终端中隐藏输入。原项目的历史代码在 legacy/，只供比对，不要运行其安装器或账号命令。
 
 ## 选择一条路径
 
@@ -95,7 +102,7 @@ sudo zjunet-ng init --lns 192.0.2.9 --campus-route 192.0.2.0/24
 
 巡检采用 5、10、20、40、60 分钟退避，三轮健康后重置。凭据错误、停费、网线故障和上游故障需另外处理。巡检不能保证永不掉线。手动断开请使用本工具，避免外部停止服务后被误认为故障。
 
-## 整机管理员账号和运维（sudo）
+## 原有拨号账号与整机运维（sudo）
 
 - `sudo zjunet-ng user list` 显示脱敏账号、启用状态及配置来源。新建、迁移、接管的单账号均可管理。user edit --apply 在线时重拨并验证，失败尝试恢复。停用时只更新密文。
 - `sudo zjunet-ng user disable` 预览停用，追加 --apply 停止整机外网拨号并禁止自动恢复。user enable --apply 使用原账号重连，恢复原开机策略。
