@@ -12,6 +12,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import core as c
 import guard
+import accounts
+import guide
+import members
+from ipaddress import IPv4Address
 import legacy
 import manager as m
 
@@ -32,6 +36,7 @@ def show(d):
         ("managed", "已接管"),
         ("mode", "巡检策略"),
         ("paused", "手动暂停"),
+        ("account_off", "账号停用"),
         ("wired", "校内路径"),
         ("routes", "校内路由"),
         ("unsaved", "未持久化"),
@@ -46,37 +51,6 @@ def show(d):
             print("  " + t + "  " + str(v))
 
 
-def menu():
-    items = [
-        ("查看状态", "status"),
-        ("连通性诊断", "doctor"),
-        ("路由检查", "route"),
-        ("校验接管条件", "adopt"),
-        ("查看巡检", "watch status"),
-        ("检查旧版迁移", "migrate"),
-        ("加密账号信息", "user list"),
-        ("最近管理日志", "logs"),
-        ("检查备份", "backup"),
-        ("连接", "vpn connect"),
-        ("重拨", "vpn reconnect"),
-        ("暂停", "vpn disconnect"),
-        ("修改账号", "user edit"),
-    ]
-    print("ZJUNET NG   ·   有线校园网\n")
-    for i, (name, cmd) in enumerate(items, 1):
-        print(f"{i:>2}   {name}   {cmd}")
-    ans = input("\n输入序号，回车退出  ")
-    if not ans:
-        sys.exit()
-    c.require(ans.isdecimal() and 1 <= int(ans) <= len(items), "无效序号")
-    cmd = items[int(ans) - 1][1].split()
-    if cmd[0] in ["vpn", "user"] and cmd[-1] not in ["list", "connect"]:
-        if input("此操作可能中断外网。输入 YES 确认  ") != "YES":
-            sys.exit()
-        cmd += ["--apply"]
-    return cmd
-
-
 def parser():
     q = argparse.ArgumentParser(
         prog="zjunet-ng",
@@ -87,6 +61,7 @@ def parser():
         "verb",
         choices=[
             "status",
+            "dns",
             "doctor",
             "route",
             "adopt",
@@ -105,6 +80,7 @@ def parser():
             "_tick",
             "_route",
             "_undo",
+            "_member",
         ],
     )
     q.add_argument("action", nargs="?")
@@ -112,6 +88,7 @@ def parser():
         "--apply", action="store_true", help="确认部署、清理、回滚或中断操作"
     )
     q.add_argument("--json", action="store_true")
+    q.add_argument("--full", action="store_true")
     q.add_argument("--deb", type=Path)
     q.add_argument("--lns", default="10.5.1.9")
     q.add_argument("--campus-route", action="append", default=[])
@@ -172,10 +149,56 @@ def watch(p, what):
 
 def dispatch(a):
     v, w = a.verb, a.action
+    if v == "_member":
+        members.serve()
+        return
+    if a.full:
+        c.require(
+            v == "user" and w == "list" and os.geteuid() != 0,
+            "--full 仅用于本人 user list",
+        )
+    if os.geteuid() != 0 and v in ("user", "vpn"):
+        c.require(not a.lns or a.lns == "10.5.1.9", "个人操作不接受自定义 LNS")
+        c.require(not a.campus_route and not a.deb, "个人操作不接受系统配置")
+        if v == "user":
+            c.require(
+                w in ("list", "add", "edit", "delete", "disable", "enable"),
+                "查看 zjunet-ng user --help",
+            )
+        else:
+            c.require(
+                w in ("connect", "disconnect", "status"),
+                "个人会话请用 vpn status、connect 或 disconnect",
+            )
+            if w == "status":
+                w = "session"
+        members.client(w, a.apply, a.full)
+        return
+    if v == "vpn" and w == "status":
+        show(c.report())
+        return
+    if v == "dns":
+        c.require(not a.apply, "dns 仅查询，不更改系统 DNS")
+        if w:
+            addr = str(IPv4Address(w))
+            answer = c.get(
+                "dig",
+                "+short",
+                "+time=3",
+                "+tries=1",
+                "@" + addr,
+                "www.debian.org",
+                "A",
+            )
+        else:
+            answer = c.get("getent", "ahostsv4", "www.debian.org")
+        c.require(answer, "未解析到结果。指定 DNS 需要安装 dnsutils。")
+        print("DNS 解析成功，未修改系统设置")
+        return
     if v == "version":
         print(c.VERSION)
         return
-    if v in ("status", "doctor", "route"):
+    if v in ("status", "doctor", "route") and not w:
         import json
 
         info = c.report(test=v == "doctor")
@@ -214,6 +237,21 @@ def dispatch(a):
             else "无记录"
         )
         return
+    if members.LEASE.exists() and members.guest_state():
+        if v == "_tick":
+            return
+        c.require(
+            (v == "user" and w == "list") or (v == "watch" and w in ("status", None)),
+            "个人会话正在使用共享出口，请由本人先断开",
+        )
+    if (
+        accounts.marker().exists()
+        and v not in ("user", "_tick", "logs")
+        and not (v == "watch" and w in (None, "off", "status", "check"))
+    ):
+        raise c.Error(
+            "账号已停用或删除，请用 user list 查看，使用 user enable 或 user add 恢复"
+        )
     if v == "rollback":
         c.require(a.apply, "请指定回滚类型并加 --apply")
         if w == "legacy":
@@ -236,7 +274,9 @@ def dispatch(a):
     if v == "adopt":
         m.adopt(a.apply)
         return
-    if v in ("init", "migrate") or (v == "user" and w == "add"):
+    if v in ("init", "migrate") or (
+        v == "user" and w == "add" and not m.PROFILE.exists()
+    ):
         m.deploy(
             "migrate" if v == "migrate" else "init", a.lns, a.campus_route, a.apply
         )
@@ -251,21 +291,20 @@ def dispatch(a):
     elif v == "vpn":
         control(p, w, a.apply)
     elif v == "user":
-        if w == "list":
-            print("单账号 · 已加密" if m.match(p) else "未配置")
-        elif w == "edit" and a.apply:
-            m.edit(p)
-        elif w == "delete" and a.apply:
-            c.require(
-                p["kind"] == "init" and not c.pids("pppd") and not c.pids("xl2tpd"),
-                "仅限 NG 新建且已停止的配置，外部账号请先解除接管",
-            )
-            m.revert()
-            for f in [m.ENC, c.ROOT / "previous.cred"]:
-                f.unlink(missing_ok=True)
-            c.note("已移除新建账号的密文")
-        else:
-            raise c.Error("请指定 list 或 edit/delete --apply")
+        accounts.handle(p, w, a.apply)
+    elif v == "route" and w == "repair":
+        result = guard.inspect(p)
+        if result != "missing-route":
+            print("无需修复或不满足条件", result)
+            return
+        if not a.apply:
+            print("缺少 PPP 默认路由，加 --apply 补回")
+            return
+        m.match(p)
+        if guard.inspect(p) == "missing-route":
+            m.fix(p)
+        c.require(c.via("1.1.1.1") == p["ppp"], "路由未恢复")
+        print("默认出口已恢复")
     elif v == "auto":
         c.require(w in ("on", "off"), "请指定 on/off")
         c.run("systemctl", "enable" if w == "on" else "disable", c.UNIT)
@@ -284,18 +323,16 @@ def dispatch(a):
 def main():
     os.umask(0o077)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    args = sys.argv[1:] or (menu() if sys.stdin.isatty() else ["status"])
-    args[0] = {
-        "u": "user",
-        "v": "vpn",
-        "r": "route",
-        "-v": "version",
-        "--version": "version",
-        "usage": "--help",
-    }.get(args[0], args[0])
-    if args[0] == "vpn" and len(args) > 1:
-        args[1] = {"-c": "connect", "-d": "disconnect"}.get(args[1], args[1])
-    dispatch(parser().parse_args(args))
+    args = guide.resolve(sys.argv[1:], sys.stdin.isatty())
+    if args is None:
+        return
+    a = parser().parse_args(args)
+    if a.verb not in ("user", "vpn", "watch", "auto", "rollback", "dns"):
+        c.require(
+            not a.action or (a.verb == "route" and a.action == "repair"),
+            "多余参数，请使用分组 --help",
+        )
+    dispatch(a)
 
 
 if __name__ == "__main__":

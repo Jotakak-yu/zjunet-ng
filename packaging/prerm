@@ -9,6 +9,10 @@ if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
         echo "Finish or roll back the pending zjunet-ng operation first." >&2
         exit 1
     fi
-    systemctl disable --now zjunet-ng.timer >/dev/null 2>&1 || true
+    if systemctl is-active --quiet zjunet-ng-guest.service; then
+        echo "Disconnect the personal session before uninstalling." >&2
+        exit 1
+    fi
+    systemctl disable --now zjunet-ng-members.socket zjunet-ng.timer >/dev/null 2>&1 || true
 fi
 exit 0

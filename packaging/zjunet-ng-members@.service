@@ -1,0 +1,17 @@
+[Unit]
+Description=ZJUNET NG local request
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/zjunet-ng _member
+StandardInput=socket
+StandardOutput=null
+StandardError=journal
+NoNewPrivileges=yes
+UMask=0077
+LimitCORE=0
+PrivateTmp=yes
+ProtectHome=yes
+RuntimeMaxSec=140
+MemoryMax=96M
+TasksMax=16

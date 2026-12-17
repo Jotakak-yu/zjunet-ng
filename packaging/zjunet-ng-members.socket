@@ -1,0 +1,14 @@
+[Unit]
+Description=Local ZJUNET NG account requests
+
+[Socket]
+ListenStream=/run/zjunet-ng-members.sock
+SocketMode=0666
+SocketUser=root
+Accept=yes
+RemoveOnStop=yes
+MaxConnections=16
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=sockets.target

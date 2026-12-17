@@ -39,7 +39,11 @@ def decide(status, old, now):
 
 def inspect(p):
     dev = p["ppp"]
-    if (c.ROOT / "paused").exists() or (c.ROOT / "transaction").exists():
+    if (
+        (c.ROOT / "account-off.json").exists()
+        or (c.ROOT / "paused").exists()
+        or (c.ROOT / "transaction").exists()
+    ):
         return "paused"
     if not c.wired(p) or c.get("cat", "/sys/class/net/" + p["lan"] + "/carrier") != "1":
         return "check-lan"

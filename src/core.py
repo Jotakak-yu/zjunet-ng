@@ -22,7 +22,7 @@ HOOKS = Path("/etc/ppp/ip-up.d")
 RUNTIME = "/run/credentials/xl2tpd.service/ppp"
 UNIT = "xl2tpd.service"
 TIMER = "zjunet-ng.timer"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 
 class Error(Exception):
@@ -288,6 +288,7 @@ def report(dev="ppp0", test=False):
                 routes=len(prof["nets"]),
                 unsaved=len(missing(prof)),
                 paused=(ROOT / "paused").exists(),
+                account_off=(ROOT / "account-off.json").exists(),
             )
     if test:
         info["https"] = probe(dev) if info["ipv4"] else []
