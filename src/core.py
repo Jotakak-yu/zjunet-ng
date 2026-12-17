@@ -22,7 +22,7 @@ HOOKS = Path("/etc/ppp/ip-up.d")
 RUNTIME = "/run/credentials/xl2tpd.service/ppp"
 UNIT = "xl2tpd.service"
 TIMER = "zjunet-ng.timer"
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 
 
 class Error(Exception):
@@ -158,6 +158,16 @@ def physical(dev):
 def capture(lns, ppp="ppp0"):
     lns = str(IPv4Address(lns))
     defaults = physical(ppp)
+    lan = via(lns)
+    if lan and get("systemctl", "is-active", "systemd-networkd") == "active":
+        import networkd
+
+        path = networkd.active(lan)
+        if path and get("nmcli", "-g", "GENERAL.CON-UUID", "dev", "show", lan) in (
+            "",
+            "--",
+        ):
+            return networkd.capture(lns, ppp, lan, path, defaults)
     require(
         len(defaults) == 1
         and defaults[0].get("gateway")
@@ -191,6 +201,11 @@ def capture(lns, ppp="ppp0"):
 
 
 def saved_routes(p):
+    if p.get("backend") == "networkd":
+        import networkd
+
+        cfg = networkd.check_file(p)
+        return {(n, cfg["gw"]) for n in cfg["nets"]}
     rows = get("nmcli", "-g", "ipv4.routes", "con", "show", "uuid", p["uuid"])
     return {tuple(row.strip().split()[:2]) for row in rows.split(",")}
 
@@ -207,10 +222,14 @@ def wired(p):
         for k, v in [("dev", "lan"), ("gateway", "gw"), ("metric", "metric")]
     ):
         return False
-    if (
-        via(p["lns"]) != p["lan"]
-        or get("nmcli", "-g", "GENERAL.CON-UUID", "dev", "show", p["lan"]) != p["uuid"]
-    ):
+    if via(p["lns"]) != p["lan"]:
+        return False
+    if p.get("backend") == "networkd":
+        import networkd
+
+        if not networkd.wired(p):
+            return False
+    elif get("nmcli", "-g", "GENERAL.CON-UUID", "dev", "show", p["lan"]) != p["uuid"]:
         return False
     found = {
         r["dst"] for r in routes("show", "dev", p["lan"]) if r.get("gateway") == p["gw"]

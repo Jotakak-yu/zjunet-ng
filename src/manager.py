@@ -302,6 +302,10 @@ def fix(p):
 
 
 def set_routes(p, add):
+    if p.get("backend") == "networkd":
+        import networkd
+
+        return networkd.update(p, add)
     if not p["extra"]:
         return
     rows = ",".join(n + " " + p["gw"] for n in p["extra"])
@@ -339,6 +343,11 @@ def plan(kind, lns, extra):
         )
         raw = new = None
     p = c.capture(lns)
+    networkd = p.get("backend") == "networkd"
+    if networkd:
+        c.require(
+            kind == "migrate" and not extra, "networkd 仅支持从在线原版迁移当前网段"
+        )
     p["nets"] = sorted(set(p["nets"]) | {str(IPv4Network(n)) for n in extra})
     c.require(
         p["nets"] and all(IPv4Network(n).prefixlen > 0 for n in p["nets"]),
@@ -356,7 +365,7 @@ def plan(kind, lns, extra):
         mode="observe",
         credential=str(ENC),
         config_hash=c.digest(lac(p["lns"])),
-        extra=c.missing(p),
+        extra=[] if networkd else c.missing(p),
         original_enabled=c.get("systemctl", "is-enabled", c.UNIT) == "enabled",
         had_conf=c.CONF.exists(),
     )
@@ -365,7 +374,21 @@ def plan(kind, lns, extra):
 
 def deploy(kind, lns, extra, apply):
     p, cfg, raw, new = plan(kind, lns, extra)
-    print("有线网卡", p["lan"], "需保存网段", ",".join(p["extra"]) or "无")
+    print(
+        "有线网卡",
+        p["lan"],
+        "路由后端",
+        p.get("backend", "NetworkManager"),
+        "管理网段数",
+        len(p["nets"]),
+        "需保存网段",
+        ",".join(
+            p["nets"]
+            if p.get("network_hash") != p.get("old_network_hash")
+            else p["extra"]
+        )
+        or "无",
+    )
     print("仅在维护窗口使用 --apply，切换需要重拨。")
     if not apply:
         return
@@ -497,7 +520,8 @@ def revert():
                 str(p["metric"]),
                 strict=False,
             )
-    p["extra"] = [n for n in p["extra"] if (n, p["gw"]) in c.saved_routes(p)]
+    if p.get("backend") != "networkd":
+        p["extra"] = [n for n in p["extra"] if (n, p["gw"]) in c.saved_routes(p)]
     set_routes(p, False)
     PROFILE.unlink(missing_ok=True)
     disarm()

@@ -86,13 +86,28 @@ def check_package(package):
     c.run("dpkg", "--no-act", "--purge", "zjunet")
 
 
-def review(p, package):
+def check_peers(p, keep):
+    files = list(c.PEERS.glob("zju-l2tp-*"))
+    if not files:
+        return
+    c.require(keep and p["kind"] == "migrate", "仍存在旧明文 peer，停止卸载")
+    original = m.oldpeer(m.crypt("decrypt", c.secure(c.ROOT / "prior.conf"), "lac")[1:])
+    for f in files:
+        c.require(
+            f != original and re.fullmatch("zju-l2tp-[a-zA-Z0-9_.@-]+", f.name),
+            "存在未清理的活动 peer 或未知文件",
+        )
+        c.secure(f)
+    print("原位保留非活动明文 peer 数", len(files), "，未导入")
+
+
+def review(p, package, keep=False):
     m.verify(p)
     c.require(
         c.get("dpkg-query", "-W", "-f=" + "$" + "{Version}", "zjunet") == "0.3.3-6",
         "只对官方 deb 0.3.3-6 自动清理",
     )
-    c.require(not any(c.PEERS.glob("zju-l2tp-*")), "仍存在旧明文 peer，停止卸载")
+    check_peers(p, keep)
     c.require(
         not any(
             Path("/usr/local", name).exists()
@@ -117,7 +132,7 @@ def review(p, package):
         content = c.secure(f, False)
         if content and all(
             re.fullmatch(
-                rb"deb\s+(?:\[[^\]]+\]\s+)?https?://mirrors?\.zju\.edu\.cn/openzjunet(?:/|\s).*",
+                rb"deb\s+(?:\[[^\]]+\]\s+)?https?://(?:mirrors?\.zju\.edu\.cn/openzjunet|openzjunet\.pages\.zjusct\.io/debian)(?:/|\s).*",
                 s.strip(),
             )
             for s in content.splitlines()
@@ -127,7 +142,7 @@ def review(p, package):
     return files
 
 
-def cleanup(p, package, apply):
+def cleanup(p, package, apply, keep=False):
     c.require(package and package.is_file(), "指定 --deb 官方旧版回滚包")
     c.require(package.stat().st_size < 102400, "回滚包大小异常")
     data = package.read_bytes()
@@ -135,7 +150,7 @@ def cleanup(p, package, apply):
     with tempfile.TemporaryDirectory() as td:
         safe = Path(td) / "old.deb"
         c.save(safe, data)
-        files = review(p, safe)
+        files = review(p, safe, keep)
     print("旧包文件匹配，dpkg 依赖模拟通过，可归档残留", len(files))
     if not apply:
         return

@@ -93,6 +93,11 @@ def parser():
     q.add_argument("--json", action="store_true")
     q.add_argument("--full", action="store_true")
     q.add_argument("--deb", type=Path)
+    q.add_argument(
+        "--keep-inactive",
+        action="store_true",
+        help="清理旧包时保留非活动的 root 私有 peer 原文件",
+    )
     q.add_argument("--lns", default="10.5.1.9")
     q.add_argument("--campus-route", action="append", default=[])
     return q
@@ -351,7 +356,7 @@ def dispatch(a):
     elif v == "backup":
         m.backup(p)
     elif v == "cleanup":
-        legacy.cleanup(p, a.deb, a.apply)
+        legacy.cleanup(p, a.deb, a.apply, a.keep_inactive)
 
 
 def main():
@@ -361,6 +366,9 @@ def main():
     if args is None:
         return
     a = parser().parse_args(args)
+    c.require(
+        not a.keep_inactive or a.verb == "cleanup", "--keep-inactive 仅用于 cleanup"
+    )
     if a.verb not in ("user", "vpn", "watch", "auto", "rollback", "dns"):
         c.require(
             not a.action or (a.verb == "route" and a.action == "repair"),

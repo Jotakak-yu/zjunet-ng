@@ -1,10 +1,10 @@
 # zjunet-ng
 
-浙江大学实验室有线校园网管理工具。保留 [QSCTech/zjunet](https://github.com/QSCTech/zjunet) 的常用命令习惯。适用于 Debian 12、systemd 252、NetworkManager、单物理默认网关、单个 CHAP L2TP 连接和 ppp0。暂不支持 WLAN、叠加多拨或共享其他 VPN 的 xl2tpd 实例。
+浙江大学实验室有线校园网管理工具。保留 [QSCTech/zjunet](https://github.com/QSCTech/zjunet) 的常用命令习惯。适用于 Debian 12、systemd 252、NetworkManager 或简单静态 systemd-networkd（仅在线迁移）、单物理默认网关、单个 CHAP L2TP 连接和 ppp0。暂不支持 WLAN、叠加多拨或共享其他 VPN 的 xl2tpd 实例。
 
 ## 安装和状态
 
-### 0.3.0 的共享出口与个人权限
+### 0.3.1 的共享出口与个人权限
 
 **校园网账号没有管理员等级。** sudo 是 Linux 的管理权限。每个独立 Linux 登录用户可保存一个个人账号，整机同时使用一个外网出口。原有拨号账号是接管或初始化时的整机配置，NG 不推断它归哪个 Linux 用户所有。不加 sudo 管本人凭据。加 sudo 维护原有配置、路由和服务。管理员先完成原生配置和接管，再一次性启用本机服务和安全巡检。
 
@@ -50,14 +50,14 @@ sudo zjunet-ng watch safe
 
 ```bash
 sh build.sh
-sudo dpkg -i ./zjunet-ng_0.3.0_all.deb
+sudo dpkg -i ./zjunet-ng_0.3.1_all.deb
 zjunet-ng
 zjunet-ng status
 zjunet-ng doctor --json
 zjunet-ng route
 ```
 
-先用 apt-get -s install ./zjunet-ng_0.3.0_all.deb 查看缺失依赖，避免在没有维护窗口时升级系统组件。此包不安装旧版脚本，不覆盖 /usr/bin/zjunet，安装时不开启巡检、不启动拨号。无参数进入菜单。修改系统需使用 sudo，凭据只在受信任终端中隐藏输入。原项目的历史代码在 legacy/，只供比对，不要运行其安装器或账号命令。
+先用 apt-get -s install ./zjunet-ng_0.3.1_all.deb 查看缺失依赖，避免在没有维护窗口时升级系统组件。此包不安装旧版脚本，不覆盖 /usr/bin/zjunet，安装时不开启巡检、不启动拨号。无参数进入菜单。修改系统需使用 sudo，凭据只在受信任终端中隐藏输入。原项目的历史代码在 legacy/，只供比对，不要运行其安装器或账号命令。
 
 ## 选择一条路径
 
@@ -71,7 +71,9 @@ sudo zjunet-ng watch safe
 sudo zjunet-ng watch status
 ```
 
-**从已登录的官方 Debian zjunet 迁移**。先检查现有 LAC、原版 0600 单账号 peer、网关、所有候选校内路由、SSH 回程及策略路由。先看计划，维护窗口中才执行第二条，迁移会重拨。程序拒绝多 LAC、自定义 PPP 选项和未知凭据格式。密码限英文字母和数字。迁移在本机创建加密备份并预设 6 分钟 systemd 回滚任务，验证实际新连接后才删除原始明文 peer。旧包单独清理。临时回滚不能覆盖断电、系统卡死或并发管理员修改，必须保留独立管理入口。建议从持久终端执行。
+**从已登录的官方 Debian zjunet 迁移**。先检查现有 LAC、原版 0600 单账号 peer、网关、所有候选校内路由、SSH 回程及策略路由。先看计划，维护窗口中才执行第二条，迁移会重拨。程序拒绝多 LAC、自定义 PPP 选项和未知凭据格式。密码限英文字母和数字。对于 systemd-networkd 管理的单个静态网卡，migrate 会核对当前生效的 .network 文件与实际路由。已有匹配路由时保留原文件，只有简单 Gateway 配置时才写入现有网段及 metric 600 的备用网关。保留原文件快照，不重载网络服务。请另行核对自定义钩子及定时任务。
+
+迁移在本机创建加密备份并预设 6 分钟 systemd 回滚任务，验证实际新连接后才删除原始明文 peer。旧包单独清理。临时回滚不能覆盖断电、系统卡死或并发管理员修改，必须保留独立管理入口。建议从持久终端执行。
 
 ```bash
 sudo zjunet-ng migrate
@@ -113,7 +115,7 @@ sudo zjunet-ng init --lns 192.0.2.9 --campus-route 192.0.2.0/24
 
 ## 清理及撤销
 
-保留官方 zjunet_0.3.3-6_all.deb，用 `sudo zjunet-ng cleanup --deb ./zjunet_0.3.3-6_all.deb` 预检，通过后加 --apply。仅支持固定摘要的官方包。比对包内文件、维护脚本和依赖，检查常见任务引用，拒绝未迁移明文 peer 和手工安装。确认新链路后用 dpkg 仅清除旧包，归档匹配的旧日志和单用途源文件，保留独立回滚包。未知文件、用户自定义任务、历史审计和共享 APT 密钥不自动删除。不能保证清除历史备份中的明文。
+保留官方 zjunet_0.3.3-6_all.deb，用 `sudo zjunet-ng cleanup --deb ./zjunet_0.3.3-6_all.deb` 预检，通过后加 --apply。仅支持固定摘要的官方包。比对包内文件、维护脚本和依赖，检查常见任务引用，默认拒绝未迁移明文 peer 和手工安装。显式指定 cleanup --keep-inactive 时仅允许原位保留其他 root 私有的旧 peer，文件仍为明文，不加入账号池。确认新链路后用 dpkg 仅清除旧包，归档匹配的旧日志和单用途源文件，保留独立回滚包。未知文件、用户自定义任务、历史审计和共享 APT 密钥不自动删除。不能保证清除历史备份中的明文。
 
 按需单独使用 `sudo zjunet-ng rollback TYPE --apply`。legacy 恢复已归档的原 deb 与残留文件。adopt 仅解除外部配置登记。migration 回退 NG 创建的拨号与追加的路由，会中断外网，恢复旧账号时会重建 0600 明文文件。需要原版时先恢复 legacy。回退后保留受限备份，重复部署前须核对归档。包卸载前应解除接管或回退迁移，勿直接删除运行中的 PPP 钩子。
 
