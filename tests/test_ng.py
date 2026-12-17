@@ -143,6 +143,35 @@ class Policy(unittest.TestCase):
         with self.assertRaises(c.Error):
             m.convert(config, RAW.replace(b"Mock123", b'bad "arg'))
 
+    def test_symbols(self):
+        config = cfg(c.PEERS / "zju-l2tp-demo")
+        pw = b"Test!@$%^&*()_-+=/?.:,;[]{}|~"
+        self.assertEqual(
+            m.convert(config, RAW.replace(b"Mock123", pw)), m.options(b"demo", pw)
+        )
+        self.assertIn(
+            b"password a#b\n", m.convert(config, RAW.replace(b"Mock123", b"a#b"))
+        )
+        self.assertRaises(c.Error, m.options, b"demo", b"a#b")
+
+    def test_ambiguous_word(self):
+        config = cfg(c.PEERS / "zju-l2tp-demo")
+        for bad in [
+            b"bad debug",
+            b"#",
+            b"bad\\",
+            b"\nfile abc",
+            b"x\x00",
+            b'"debug"',
+            b"x'",
+            b"tab\there",
+            b"",
+        ]:
+            self.assertRaises(c.Error, m.convert, config, RAW.replace(b"Mock123", bad))
+        self.assertRaises(
+            c.Error, m.convert, config, RAW.replace(b"name demo", b"name wrong")
+        )
+
     def test_refuse_modified_package(self):
         with tempfile.TemporaryDirectory() as t:
             f = Path(t) / "bad"

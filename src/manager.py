@@ -51,11 +51,19 @@ def sealed(raw, name="ppp"):
     return enc
 
 
-def options(user, pw):
+def options(user, pw, *, existing=False):
+    # One unquoted PPP word. Preserve an existing active token byte-for-byte.
+    # Do not introduce a comment delimiter when accepting a new password.
     c.require(
-        re.fullmatch(rb"[a-zA-Z0-9_.@-]{1,100}", user)
-        and re.fullmatch(rb"[a-zA-Z0-9]{1,128}", pw),
-        "仅支持字母数字密码，拒绝不明确的 PPP 转义",
+        re.fullmatch(rb"[a-zA-Z0-9_.@-]{1,100}", user),
+        "账号格式不支持",
+    )
+    c.require(
+        re.fullmatch(rb"[!-~]{1,128}", pw)
+        and not any(b in pw for b in b"'\"\\")
+        and not pw.startswith(b"#")
+        and (existing or b"#" not in pw),
+        "密码需要单个可见 ASCII 字段，请避开空白、引号、反斜杠和注释符",
     )
     return (
         b"noauth\nlinkname zju-l2tp-campus\nname "
@@ -94,7 +102,12 @@ def convert(cfg, raw):
         and lines[-1] == b"mtu 1428",
         "旧版配置含自定义项，请人工合并",
     )
-    return options(lines[3][5:], lines[4][9:])
+    c.require(
+        lines[3] == b"name " + path.name.removeprefix("zju-l2tp-").encode()
+        and lines[4].startswith(b"password "),
+        "账号与活动 peer 不一致或密码字段异常",
+    )
+    return options(lines[3][5:], lines[4][9:], existing=True)
 
 
 def source():

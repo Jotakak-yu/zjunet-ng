@@ -22,7 +22,7 @@ HOOKS = Path("/etc/ppp/ip-up.d")
 RUNTIME = "/run/credentials/xl2tpd.service/ppp"
 UNIT = "xl2tpd.service"
 TIMER = "zjunet-ng.timer"
-VERSION = "0.3.1"
+VERSION = "0.3.3"
 
 
 class Error(Exception):

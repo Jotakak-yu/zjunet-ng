@@ -1,4 +1,4 @@
-#!/usr/bin/python3 -I
+#!/usr/bin/python3 -IB
 # SPDX-License-Identifier: GPL-3.0-or-later
 # 2026 Python adaptation of QSCTech/zjunet's command dispatcher.
 # Original CLI by Zeno Zeng (2014) and Azuk 443 (2023).
