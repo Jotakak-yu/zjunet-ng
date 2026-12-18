@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 
 import core as c
+import pathguard as pg
 
 
 def decide(status, old, now):
@@ -45,7 +46,11 @@ def inspect(p, strict_probe=False):
         or (c.ROOT / "transaction").exists()
     ):
         return "paused"
-    if not c.wired(p) or c.get("cat", "/sys/class/net/" + p["lan"] + "/carrier") != "1":
+    if (
+        not c.wired(p)
+        or not pg.protected(p)
+        or c.get("cat", "/sys/class/net/" + p["lan"] + "/carrier") != "1"
+    ):
         return "check-lan"
     ds = c.routes("show", "default")
     pp = c.pids("pppd")
@@ -116,7 +121,32 @@ def tick(p, apply=False):
 
     key = c.STATE / "health.json"
     old = c.readj(key)
-    status = inspect(p, strict_probe=apply and p["mode"] in ("safe", "rescue"))
+    protected = p.get("backend") == "networkd" and pg.enabled()
+    reason = ""
+    recursion = ""
+    try:
+        if (
+            protected
+            and apply
+            and p["mode"] in ("safe", "rescue")
+            and not any(
+                (c.ROOT / name).exists()
+                for name in ("account-off.json", "paused", "transaction")
+            )
+        ):
+            from manager import match
+
+            match(p)
+            recursion = pg.recent()
+            if recursion and recursion != old.get("recursion"):
+                c.note("检测到 ppp0 递归，核对有线出口，保留当前会话")
+            reason = pg.reconcile(p)
+        status = inspect(p, strict_probe=apply and p["mode"] in ("safe", "rescue"))
+    except c.Error as e:
+        if not protected:
+            raise
+        status = "check-lan"
+        reason = str(e)
     if apply and p["mode"] in ("safe", "rescue"):
         h.sample(p, status)
         if h.busy():
@@ -128,20 +158,36 @@ def tick(p, apply=False):
         if not rx or (old.get("rx"), old.get("pids")) != (rx, pids):
             status = "check-traffic"
     action, new = decide(status, old, int(time.monotonic()))
+    if recursion:
+        new["recursion"] = recursion[:96]
+    if status == "check-lan":
+        new["reason"] = reason or "carrier, address, gateway or route mismatch"
     if status in ("stalled", "check-traffic"):
         new.update(rx=rx, pids=pids)
     if not apply or p["mode"] == "observe":
         if not apply:
-            print(status, action, "(dry run)")
+            print(status, action, "(dry run)", new.get("reason", ""))
             return
         action = "wait"
         new.update(until=0, attempts=0)
     c.dump(key, new)
-    if old.get("status") != status or action != "wait":
-        c.note("watch " + status + " " + action)
+    if (
+        old.get("status") != status
+        or action != "wait"
+        or (
+            status == "check-lan"
+            and (
+                new.get("reason") != old.get("reason")
+                or new["count"] in (3, 10)
+                or new["count"] % 60 == 0
+            )
+        )
+    ):
+        c.note(("watch " + status + " " + action + " " + new.get("reason", "")).strip())
     if action == "wait" or inspect(p) != status:
         return
     if action == "add-route":
+        c.require(pg.protected(p), "LNS 路径未保护")
         c.run("ip", "-4", "route", "add", "default", "dev", p["ppp"])
     elif action == "cycle" and p["mode"] == "rescue":
         from manager import match, cycle

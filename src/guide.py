@@ -41,6 +41,8 @@ GROUPS = {
             ("doctor", "测试 PPP 上的双站 HTTPS", "read"),
             ("route", "查看路由与默认出口", "read"),
             ("route repair", "只补回缺失的 PPP 默认路由", "apply"),
+            ("route protect", "启用 networkd 拨号服务器防回送保护", "apply"),
+            ("route unprotect", "撤销拨号服务器专用路由及载波设置", "apply"),
             ("dns", "测试系统 DNS，不修改设置", "read"),
             ("dns IP", "指定 DNS 服务器查询，需 dig", "ip"),
             ("verify", "比对运行凭据、网络和服务", "admin"),

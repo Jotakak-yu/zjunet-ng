@@ -5,6 +5,18 @@ import json, re
 from pathlib import Path
 from ipaddress import IPv4Address, IPv4Interface, IPv4Network
 import core as c
+import stat
+
+CARRIER_NAME = "90-zjunet-ng.conf"
+CARRIER = b"[Network]\nIgnoreCarrierLoss=15s\n"
+
+
+def safe_dir(d):
+    st = d.lstat()
+    c.require(
+        stat.S_ISDIR(st.st_mode) and st.st_uid == 0 and not st.st_mode & 0o022,
+        "networkd 附加目录权限异常",
+    )
 
 
 def active(lan):
@@ -107,9 +119,13 @@ def file_data(path):
     )
     for directory in ("/etc", "/run", "/usr/lib", "/usr/local/lib"):
         root = Path(directory) / "systemd/network"
-        c.require(
-            not any(root.glob("*.network.d/*.conf")), "networkd 附加配置需人工核对"
-        )
+        for f in root.glob("*.network.d/*.conf"):
+            safe_dir(f.parent)
+            c.require(
+                f == Path(str(path) + ".d") / CARRIER_NAME
+                and c.secure(f, False) == CARRIER,
+                "networkd 附加配置需人工核对",
+            )
     return c.secure(path, False)
 
 

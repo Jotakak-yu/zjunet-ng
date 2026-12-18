@@ -306,8 +306,11 @@ def hook():
 
 
 def fix(p):
+    import pathguard as pg
+
     if (
         c.wired(p)
+        and pg.protected(p)
         and c.ppp_addresses(p["ppp"])
         and len(c.routes("show", "default")) == 1
     ):

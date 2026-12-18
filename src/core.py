@@ -22,7 +22,7 @@ HOOKS = Path("/etc/ppp/ip-up.d")
 RUNTIME = "/run/credentials/xl2tpd.service/ppp"
 UNIT = "xl2tpd.service"
 TIMER = "zjunet-ng.timer"
-VERSION = "0.3.3"
+VERSION = "0.3.4"
 
 
 class Error(Exception):
@@ -301,7 +301,11 @@ def report(dev="ppp0", test=False):
         prof = readj(ROOT / "profile.json")
         info["managed"] = bool(prof)
         if prof:
+            import pathguard as pg
+
             info.update(
+                lns_path=via(prof["lns"]),
+                lns_guard=pg.protected(prof) if pg.enabled() else None,
                 mode=prof["mode"],
                 wired=wired(prof),
                 routes=len(prof["nets"]),
@@ -315,6 +319,8 @@ def report(dev="ppp0", test=False):
 
 
 def healthy(p):
+    import pathguard as pg
+
     dev = p["ppp"]
     ids = pids("pppd")
     return (
@@ -323,6 +329,7 @@ def healthy(p):
         and cmdfile(ids[0])
         and service("ActiveState") == "active"
         and wired(p)
+        and pg.protected(p)
         and bool(ppp_addresses(dev))
         and via("1.1.1.1") == dev
         and ok(probe(dev))

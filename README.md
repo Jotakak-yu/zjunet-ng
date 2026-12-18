@@ -4,7 +4,7 @@
 
 ## 安装和状态
 
-### 0.3.3 的共享出口与个人权限
+### 0.3.4 的共享出口与个人权限
 
 **校园网账号没有管理员等级。** sudo 是 Linux 的管理权限。每个独立 Linux 登录用户可保存一个个人账号，整机同时使用一个外网出口。原有拨号账号是接管或初始化时的整机配置，NG 不推断它归哪个 Linux 用户所有。不加 sudo 管本人凭据。加 sudo 维护原有配置、路由和服务。管理员先完成原生配置和接管，再一次性启用本机服务和安全巡检。
 
@@ -50,14 +50,14 @@ sudo zjunet-ng watch safe
 
 ```bash
 sh build.sh
-sudo dpkg -i ./zjunet-ng_0.3.3_all.deb
+sudo dpkg -i ./zjunet-ng_0.3.4_all.deb
 zjunet-ng
 zjunet-ng status
 zjunet-ng doctor --json
 zjunet-ng route
 ```
 
-先用 apt-get -s install ./zjunet-ng_0.3.3_all.deb 查看缺失依赖，避免在没有维护窗口时升级系统组件。此包不安装旧版脚本，不覆盖 /usr/bin/zjunet，安装时不开启巡检、不启动拨号。无参数进入菜单。修改系统需使用 sudo，凭据只在受信任终端中隐藏输入。原项目的历史代码在 legacy/，只供比对，不要运行其安装器或账号命令。
+先用 apt-get -s install ./zjunet-ng_0.3.4_all.deb 查看缺失依赖，避免在没有维护窗口时升级系统组件。此包不安装旧版脚本，不覆盖 /usr/bin/zjunet，安装时不开启巡检、不启动拨号。无参数进入菜单。修改系统需使用 sudo，凭据只在受信任终端中隐藏输入。原项目的历史代码在 legacy/，只供比对，不要运行其安装器或账号命令。
 
 ## 选择一条路径
 
@@ -124,3 +124,14 @@ sudo zjunet-ng init --lns 192.0.2.9 --campus-route 192.0.2.0/24
 在 Debian 中执行 `python3 -IB -m unittest discover -s tests`。以普通用户执行 `bash tests/dpkg-sandbox.sh 新版.deb 原版.deb` 可在隔离根目录验证包生命周期，依赖检查需另用 apt-get -s 进行。tests/isolated-members.sh 和 tests/isolated-linux.sh 使用私有 Linux 命名空间，只在可丢弃的构建环境以 root 运行。模拟通过不能替代目标机的实际验证。
 
 基于上游 ff6ed1a 的命令入口改写，保留原版权和 GPL-3.0-or-later 授权。详见 LICENSE.md。项目参考 [xl2tpd](https://manpages.debian.org/bookworm/xl2tpd/xl2tpd.conf.5.en.html) 和 [systemd-creds](https://manpages.debian.org/bookworm/systemd/systemd-creds.1.en.html)。
+
+
+## 0.3.4 静态 networkd 的 L2TP 路由保护
+
+适用于已通过 migrate 接管的单网卡静态配置。升级软件包后，管理员可执行 `sudo zjunet-ng route protect` 预检，确认后加 `--apply`。仅安装软件包不改变路由。
+
+- 仅对拨号服务器的 IPv4 地址增加两条 /32 路由。有线网关的优先级为 10，不可达后备路由的优先级为 32760。网卡断开且有线路由消失时，后备路由阻止隧道流量落入 PPP 默认出口。既有同目标主机路由、不同网关、配置变化等冲突需要人工核查。请独立确认其他策略路由、管理通道和防火墙，主机路由不覆盖其他路由表。
+- 启用 zjunet-ng-path.service 以在下次开机拨号前检查路由。没有现成 IgnoreCarrierLoss 设置时写入网络文件对应的 90-zjunet-ng.conf，设置为 15s。不会主动重载 networkd，载波宽限需等网络服务下次加载。不要仅为测试中断生产网卡。
+- PPP 上线和 safe、rescue 巡检会核验载波、静态配置、地址及网关选路，补回缺失的受管路由。只执行 add，不替换冲突路由。近期内核递归会触发记录及选路检查，保留已建立的连接。持续 check-lan 会记录原因并按轮次重复提示。仅 observe 不执行定时修复。停用巡检不会自动移除独立的防回送保护。
+- 检查 `sudo zjunet-ng doctor --json` 的 lns_guard 和 lns_path，以及 `sudo zjunet-ng watch status`。撤销使用 `sudo zjunet-ng route unprotect --apply`，需在原有线路由完备时执行。回退迁移或降级前请先撤销。载波设置的撤销在 networkd 下次加载时生效。
+- 可在支持用户命名空间的 Debian 上以普通用户运行 `bash tests/isolated-path.sh` 验证丢失路径、恢复、路由冲突与撤销。

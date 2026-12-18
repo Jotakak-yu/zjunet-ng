@@ -1,0 +1,18 @@
+[Unit]
+Description=Protect the L2TP server path before dialling
+After=network-online.target systemd-networkd.service
+Wants=network-online.target
+Before=xl2tpd.service
+ConditionPathExists=/etc/zjunet-ng/path.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/zjunet-ng _path
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+ProtectHome=yes
+TimeoutStartSec=40
+
+[Install]
+WantedBy=multi-user.target

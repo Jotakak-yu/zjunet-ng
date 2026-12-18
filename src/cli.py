@@ -7,11 +7,13 @@ import fcntl
 import os
 import resource
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import core as c
 import guard
+import pathguard as pg
 import accounts
 import guide
 import members
@@ -39,6 +41,8 @@ def show(d):
         ("paused", "手动暂停"),
         ("account_off", "账号停用"),
         ("wired", "校内路径"),
+        ("lns_path", "LNS 出口"),
+        ("lns_guard", "LNS 路由保护"),
         ("routes", "校内路由"),
         ("unsaved", "未持久化"),
         ("https", "HTTPS 响应"),
@@ -80,6 +84,7 @@ def parser():
             "version",
             "_tick",
             "_route",
+            "_path",
             "_undo",
             "_member",
             "_switch",
@@ -155,6 +160,21 @@ def watch(p, what):
     c.note("watch " + what)
 
 
+def acquire(lock, verb):
+    if verb in ("_undo", "_switch", "_recover"):
+        return fcntl.flock(lock, fcntl.LOCK_EX)
+    # A read-only admin check can be waiting on an HTTPS probe when the
+    # timer fires. Retry only the scheduled job, never run two writers.
+    retries = 30 if verb == "_tick" else 0
+    for attempt in range(retries + 1):
+        try:
+            return fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if attempt == retries:
+                raise
+            time.sleep(0.2)
+
+
 def dispatch(a):
     v, w = a.verb, a.action
     if v == "_member":
@@ -221,20 +241,22 @@ def dispatch(a):
             raise c.Error("未验证外网，未触发重拨")
         return
     c.root()
-    if v == "_route":
+    if v in ("_route", "_path"):
         p = c.managed()
+        if pg.enabled():
+            result = pg.reconcile(p, p["mode"] in ("safe", "rescue"))
+            if result != "ready":
+                c.note("LNS 等待有线恢复 " + result)
+                return
+        if v == "_path":
+            return
         if p["kind"] in ["init", "migrate"]:
             m.fix(p)
         return
     c.folder(c.ROOT)
     c.folder(c.STATE)
     lock = (c.STATE / "lock").open("a")
-    fcntl.flock(
-        lock,
-        fcntl.LOCK_EX
-        if v in ("_undo", "_switch", "_recover")
-        else fcntl.LOCK_EX | fcntl.LOCK_NB,
-    )
+    acquire(lock, v)
     if v == "_switch":
         h.worker()
         return
@@ -298,6 +320,7 @@ def dispatch(a):
         elif w == "credentials":
             m.restore_previous()
         elif w == "migration":
+            c.require(not pg.enabled(), "先执行 route unprotect --apply")
             c.run("systemctl", "disable", "--now", c.TIMER, strict=False)
             m.revert()
         elif w == "adopt":
@@ -331,6 +354,9 @@ def dispatch(a):
         control(p, w, a.apply)
     elif v == "user":
         accounts.handle(p, w, a.apply)
+    elif v == "route" and w in ("protect", "unprotect"):
+        m.match(p)
+        pg.configure(p, w == "protect", a.apply)
     elif v == "route" and w == "repair":
         result = guard.inspect(p)
         if result != "missing-route":
@@ -371,7 +397,8 @@ def main():
     )
     if a.verb not in ("user", "vpn", "watch", "auto", "rollback", "dns"):
         c.require(
-            not a.action or (a.verb == "route" and a.action == "repair"),
+            not a.action
+            or (a.verb == "route" and a.action in ("repair", "protect", "unprotect")),
             "多余参数，请使用分组 --help",
         )
     dispatch(a)
