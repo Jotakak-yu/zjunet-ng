@@ -255,13 +255,20 @@ def disarm():
 
 
 def restore_previous():
-    p = c.readj(c.ROOT / "previous.json")
-    c.require(p, "无凭据备份")
+    prior = c.readj(c.ROOT / "previous.json")
+    c.require(prior, "无凭据备份")
+    p = c.managed()
+    c.require(
+        all(
+            p.get(k) == prior.get(k)
+            for k in ("kind", "lns", "credential", "config_hash", "lan")
+        ),
+        "备份与当前管理配置不一致",
+    )
     f = match(p)
     val = c.secure(c.ROOT / "previous.cred")
     crypt("decrypt", val)
     c.save(f, val)
-    c.dump(PROFILE, p)
     cycle()
     wait(p)
 
@@ -478,7 +485,7 @@ def deploy(kind, lns, extra, apply):
     c.note("原生接入验证成功，旧软件包清理需单独确认")
 
 
-def revert():
+def rollback_plan():
     p = c.readj(c.ROOT / "restore.json")
     c.require(p, "无原始迁移快照")
     cfg = crypt("decrypt", c.secure(c.ROOT / "prior.conf"), "lac")[1:]
@@ -491,8 +498,18 @@ def revert():
         raw = crypt("decrypt", c.secure(c.ROOT / "prior.cred"), "peer")
         if old.exists():
             c.require(c.secure(old) == raw, "已有其他凭据")
-        else:
-            c.save(old, raw)
+    for f, expected in [(HOOK, hook()), (OVERRIDE, override())]:
+        if f.exists():
+            c.require(c.secure(f, False) == expected, "配置被外部修改")
+    return p, cfg
+
+
+def revert():
+    p, cfg = rollback_plan()
+    if p["kind"] == "migrate":
+        old = oldpeer(cfg)
+        if not old.exists():
+            c.save(old, crypt("decrypt", c.secure(c.ROOT / "prior.cred"), "peer"))
     for f, expected in [(HOOK, hook()), (OVERRIDE, override())]:
         if f.exists():
             c.require(c.secure(f, False) == expected, "配置被外部修改")

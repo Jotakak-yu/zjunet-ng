@@ -254,6 +254,24 @@ class Migration(unittest.TestCase):
         mock(m, "wait", lambda p: None)
         mock(m, "cycle", lambda: None)
 
+    def test_credential_restore_preserves_mode(self):
+        m.deploy("migrate", LNS, [], True)
+        p = c.managed()
+        with patch.object(m, "match", return_value=m.ENC):
+            m.backup(p)
+            c.dump(m.PROFILE, dict(p, mode="safe"))
+            m.restore_previous()
+            self.assertEqual(c.managed()["mode"], "safe")
+            c.dump(m.PROFILE, dict(p, kind="adopt"))
+            self.assertRaises(c.Error, m.restore_previous)
+
+    def test_rollback_rejects_before_writing_peer(self):
+        m.deploy("migrate", LNS, [], True)
+        m.HOOK.write_bytes(b"external")
+        self.assertRaises(c.Error, m.revert)
+        self.assertFalse(self.peer.exists())
+        self.assertTrue(m.PROFILE.exists())
+
     def test_roundtrip(self):
         m.deploy("migrate", LNS, [], True)
         self.assertFalse(self.peer.exists())

@@ -128,13 +128,18 @@ def operate(key, req):
     selected = h.choice()
     active = selected == key or owner() == key
     if op == "session":
-        if h.busy() or selected or (not active and not idle()):
-            return h.status(key)
-        return (
-            "本人会话"
-            if active
-            else ("空闲，可申请整机共享拨号" if idle() else "共享出口占用中或正在恢复")
-        )
+        if active and not selected and not h.busy():
+            return "本人会话"
+        if (
+            not selected
+            and not h.busy()
+            and idle()
+            and h.enabled(p)
+            and not h.cooldown()
+            and not (h.RUN / "result").exists()
+        ):
+            return "空闲，可申请整机共享拨号"
+        return h.status(key)
     if op == "disconnect":
         if selected:
             c.require(selected == key, "只能退出本人提供的共享连接")

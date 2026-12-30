@@ -26,11 +26,14 @@ ip("route","add","default","dev","ppp0")
 ip("route","add","default","via","192.0.2.1","dev","eth9","proto","static","metric","600")
 nets=["203.0.113.0/24","198.18.0.0/15"]
 for net in nets:ip("route","add",net,"via","192.0.2.1","dev","eth9","proto","static")
-raw=n.propose(b"[Match]\nName=eth9\n[Network]\nAddress=192.0.2.20/24\nGateway=192.0.2.1\n",nets)
+base=b"[Match]\nName=eth9\n[Network]\nAddress=192.0.2.20/24\nGateway=192.0.2.1\n"
+raw=n.propose(base,nets)
 with tempfile.TemporaryDirectory() as td:
  d=Path(td); f=d/"eth9.network"; f.write_bytes(raw)
  p=dict(n.static(raw),backend="networkd",mode="safe",kind="migrate",network_file=str(f),network_hash=c.digest(raw),ppp="ppp0",lns="203.0.113.9")
  c.STATE=c.ROOT=d
+ p.update(old_network_hash=c.digest(base),had_fallback=False)
+ c.save(d/"network.before",base)
  n.active=lambda lan:str(f)
  n.file_data=lambda path:c.secure(path,False)
  real=c.run
@@ -64,6 +67,26 @@ with tempfile.TemporaryDirectory() as td:
  ip("route","del","default","dev","ppp0")
  m.fix(p)
  assert c.via('1.1.1.1')=='ppp0'
+ # A networkd daemon still using its old Gateway= stanza can return
+ # with no campus routes, only a metric-zero default and the LNS sentinel.
+ ip('route','del','default','dev','ppp0')
+ for interrupted in [False,True]:
+  ip("link","set","eth9","down")
+  ip("link","set","eth9","up")
+  if not c.ppp_addresses("eth9"):ip("addr","add",p["cidr"],"dev","eth9")
+  ip("route","add","default","via",p["gw"],"dev","eth9","proto","static")
+  assert c.via(p['lns']) is None and pg.pins(p)=={True}
+  if interrupted:ip("route","add","default","via",p["gw"],"dev","eth9","proto","static","metric","600")
+  try:pg.reconcile(p,False)
+  except c.Error:pass
+  else:raise AssertionError("read-only plan altered stale gateway")
+  assert c.physical("ppp0")[0].get("metric",0)==0
+  assert pg.reconcile(p)=="ready"
+  assert c.via(p["lns"])=="eth9" and c.wired(p) and pg.protected(p)
+  assert len(c.physical("ppp0"))==1 and c.physical("ppp0")[0]["metric"]==600
+ m.fix(p)
+ assert c.via("1.1.1.1")=="ppp0"
+ print("PASS old Gateway= replay and interrupted recovery")
  pg.configure(p,False,True)
  assert not pg.enabled() and not pg.pins(p) and not pg.drop(p).exists() and f.read_bytes()==raw
  assert c.via(p['lns'])=='eth9'

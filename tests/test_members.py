@@ -128,6 +128,14 @@ class Access(unittest.TestCase):
             self.assertEqual("本人会话", b.operate(self.a, {"op": "session"}))
         self.r.assert_not_called()
 
+    def test_no_idle_message_if_paused(self):
+        with (
+            patch.object(b, "idle", return_value=True),
+            patch.object(b.h, "enabled", return_value=False),
+            patch.object(b.h, "status", return_value="已暂停"),
+        ):
+            self.assertEqual(b.operate(self.a, {"op": "session"}), "已暂停")
+
     def test_only_owner_stops_guest(self):
         c.dump(b.LEASE, {"owner": self.a})
         with patch.object(b, "guest_state", side_effect=[True, True, False]):

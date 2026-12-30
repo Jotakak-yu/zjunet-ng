@@ -108,13 +108,36 @@ class Transfer(unittest.TestCase):
         mock(c, "folder", lambda f: f.mkdir(exist_ok=True))
         mock(c, "note", Mock())
         mock(m, "PENDING", d / "transaction")
-        mock(c, "managed", lambda: {"mode": "safe", "ppp": "ppp0", "lan": "eth9"})
+        mock(
+            c,
+            "managed",
+            lambda: dict(
+                mode="safe",
+                ppp="ppp0",
+                lan="eth9",
+                lns="192.0.2.9",
+                credential=str(self.base),
+                config_hash="known",
+            ),
+        )
         self.run = mock(c, "run", Mock(return_value=b""))
         self.cycle = mock(m, "cycle", Mock())
         mock(c, "wired", lambda p: True)
         mock(c, "missing", lambda p: [])
         mock(c, "get", lambda *args: "1")
-        mock(c, "service", lambda prop: str(h.TRIAL))
+
+        def service(prop):
+            if prop == "ActiveState":
+                return "inactive"
+            if prop == "DropInPaths":
+                return "base.conf " + " ".join(
+                    str(f) for f in [h.TRIAL, h.SELECT] if f.exists()
+                )
+            return "ppp"
+
+        mock(c, "service", service)
+        mock(c, "pids", lambda name: ())
+        mock(c, "ppp_addresses", lambda dev: [])
         mock(b, "guest_state", lambda: False)
         self.check = mock(h, "qualify", Mock())
         self.verify = mock(h, "verify", Mock())
@@ -122,6 +145,7 @@ class Transfer(unittest.TestCase):
         self.base = d / "base"
         self.base.write_bytes(b"name first\npassword sample\n")
         mock(m, "match", lambda p: self.base)
+        mock(m, "source", lambda: ("192.0.2.9", self.base, "known"))
         self.a = "a" * 64
         self.b = "b" * 64
         (d / "members").mkdir()
@@ -198,6 +222,153 @@ class Transfer(unittest.TestCase):
         h.worker()
         self.assertIsNone(h.choice())
         self.check.assert_not_called()
+        self.verify.assert_called_once_with(c.managed(), self.base)
+        self.run.assert_any_call("systemctl", "stop", c.UNIT, timeout=40)
+        self.run.assert_any_call("systemctl", "start", c.UNIT, timeout=35)
+
+    def test_idle_respects_pause(self):
+        pause = c.ROOT / "paused"
+        with (
+            patch.object(b, "idle", return_value=True),
+            patch.object(c, "get", side_effect=self.get_ready),
+        ):
+            pause.touch()
+            with self.assertRaises(c.Error):
+                self.submit(self.a, "idle")
+            self.assertFalse(h.busy())
+            pause.unlink()
+            self.submit(self.a, "idle")
+            pause.touch()
+            with self.assertRaises(c.Error):
+                h.worker()
+        self.assertTrue(pause.exists())
+        self.assertFalse(h.busy() or h.choice() or h.TRIAL.exists())
+        self.cycle.assert_not_called()
+
+    @staticmethod
+    def get_ready(*args):
+        return {"is-enabled": "enabled", "is-active": "active"}.get(args[1], "1")
+
+    def test_idle_when_enabled(self):
+        with (
+            patch.object(b, "idle", return_value=True),
+            patch.object(c, "get", side_effect=self.get_ready),
+        ):
+            self.submit(self.a, "idle")
+            h.worker()
+        self.assertEqual(h.choice(), self.a)
+
+    def test_release_without_wired_link(self):
+        h.SELECT.write_bytes(h.override(self.a))
+        with patch.object(c, "wired", return_value=False):
+            self.submit(None, "release")
+            h.worker()
+        self.assertFalse(h.choice() or h.busy())
+        self.run.assert_any_call("systemctl", "stop", c.UNIT, timeout=40)
+        self.assertFalse(
+            any(
+                x.args[:3] == ("systemctl", "start", c.UNIT)
+                for x in self.run.call_args_list
+            )
+        )
+        self.cycle.assert_not_called()
+        self.verify.assert_not_called()
+        self.assertIn("已撤销", c.readj(h.RUN / "result")["state"])
+
+    def test_release_missing_base_credential(self):
+        h.SELECT.write_bytes(h.override(self.a))
+        self.base.unlink()
+        with patch.object(m, "match", side_effect=FileNotFoundError):
+            self.submit(None, "release")
+            with self.assertRaises(FileNotFoundError):
+                h.worker()
+        self.assertFalse(h.choice() or h.busy())
+        self.assertTrue(h.keyfile(self.a).exists())
+        self.cycle.assert_not_called()
+        self.verify.assert_not_called()
+        self.assertIn("已撤销", c.readj(h.RUN / "result")["state"])
+
+    def test_release_keeps_pause_and_reports_result(self):
+        h.SELECT.write_bytes(h.override(self.a))
+        pause = c.ROOT / "paused"
+        pause.touch()
+        self.submit(None, "release")
+        h.worker()
+        self.assertTrue(pause.exists())
+        self.assertFalse(h.choice() or h.busy())
+        self.verify.assert_not_called()
+        self.assertIn("已撤销", h.status(self.a))
+        self.assertIn("已暂停", h.status(self.a))
+
+    def test_release_failed_verification_never_reselects(self):
+        h.SELECT.write_bytes(h.override(self.a))
+        self.submit(None, "release")
+        self.verify.side_effect = c.Error("auth")
+        with self.assertRaises(c.Error):
+            h.worker()
+        self.assertFalse(h.choice() or h.busy())
+        self.cycle.assert_not_called()
+        self.assertIn("尚未通过", c.readj(h.RUN / "result")["state"])
+
+    def test_release_stale_dropin_prevents_restart(self):
+        h.SELECT.write_bytes(h.override(self.a))
+        self.submit(None, "release")
+        with (
+            patch.object(
+                c,
+                "service",
+                side_effect=lambda prop: (
+                    "inactive" if prop == "ActiveState" else str(h.SELECT)
+                ),
+            ),
+            self.assertRaises(c.Error),
+        ):
+            h.worker()
+        self.assertFalse(h.choice() or h.busy())
+        self.assertFalse(
+            any(
+                x.args[:3] == ("systemctl", "start", c.UNIT)
+                for x in self.run.call_args_list
+            )
+        )
+        self.cycle.assert_not_called()
+        self.verify.assert_not_called()
+
+    def test_interrupted_release(self):
+        h.SELECT.write_bytes(h.override(self.a))
+        self.submit(None, "release")
+        (h.RUN / "request").replace(h.RUN / "pending")
+        h.recover()
+        self.assertFalse(h.choice() or h.busy())
+        self.cycle.assert_not_called()
+        self.run.assert_any_call("systemctl", "stop", c.UNIT, timeout=40)
+
+    def test_release_rejects_foreign_session_or_config(self):
+        h.SELECT.write_bytes(h.override(self.a))
+        with patch.object(c, "pids", return_value=(1, 2)), self.assertRaises(c.Error):
+            self.submit(None, "release")
+        with (
+            patch.object(
+                m, "source", return_value=("192.0.2.9", self.base, "different")
+            ),
+            self.assertRaises(c.Error),
+        ):
+            self.submit(None, "release")
+        self.run.assert_not_called()
+        self.assertEqual(h.choice(), self.a)
+
+    def test_release_stop_failure_keeps_owner(self):
+        h.SELECT.write_bytes(h.override(self.a))
+        self.submit(None, "release")
+        with (
+            patch.object(c, "service", return_value="active"),
+            self.assertRaises(c.Error),
+        ):
+            h.worker()
+        self.assertEqual(h.choice(), self.a)
+        self.assertFalse(h.busy())
+        self.cycle.assert_not_called()
+        self.verify.assert_not_called()
 
     def test_untrusted_change(self):
         self.submit(self.a)

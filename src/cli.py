@@ -318,11 +318,33 @@ def dispatch(a):
         if w == "legacy":
             legacy.restore()
         elif w == "credentials":
+            c.require(
+                not m.PENDING.exists() or c.secure(m.PENDING) == b"edit",
+                "正在处理其他迁移事务",
+            )
             m.restore_previous()
+            if m.PENDING.exists():
+                m.disarm()
         elif w == "migration":
             c.require(not pg.enabled(), "先执行 route unprotect --apply")
-            c.run("systemctl", "disable", "--now", c.TIMER, strict=False)
+            original, _ = m.rollback_plan()
+            p = c.managed()
+            c.require(
+                p["kind"] in ("init", "migrate")
+                and all(
+                    p.get(k) == original.get(k)
+                    for k in ("kind", "lns", "config_hash", "lan", "credential")
+                ),
+                "迁移快照与当前配置不一致",
+            )
+            if p.get("backend") == "networkd":
+                import networkd
+
+                networkd.check_file(p)
+            # Revert already holds the exclusive lock. Disable monitoring
+            # only once the rollback has removed the managed profile.
             m.revert()
+            c.run("systemctl", "disable", "--now", c.TIMER)
         elif w == "adopt":
             p = c.managed()
             c.require(p["kind"] == "adopt", "不是外部接管配置")

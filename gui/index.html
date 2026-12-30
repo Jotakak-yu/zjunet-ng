@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>zjunet-ng · 校园网控制台</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="server" viewBox="0 0 24 24">
+      <rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/>
+      <path d="M7 6.5h.2M7 17.5h.2M16 6.5h1M16 17.5h1"/>
+    </symbol>
+    <symbol id="campus" viewBox="0 0 24 24">
+      <path d="M2 9h20L12 3 2 9ZM3 21h18M5 18h14M6 12v3M12 12v3M18 12v3"/>
+    </symbol>
+    <symbol id="tunnel" viewBox="0 0 24 24">
+      <path d="M4 20V10A8 8 0 0 1 20 10V20M8 20V10a4 4 0 0 1 8 0V20M2 20h6M16 20h6M12 14v1M12 19v2"/>
+    </symbol>
+    <symbol id="globe" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9.6"/><ellipse cx="12" cy="12" rx="4.3" ry="9.6"/><path d="M2.4 12h19.2"/>
+    </symbol>
+    <symbol id="shield" viewBox="0 0 24 24"><path d="M12 2c3 2 6 3 8 3v6q0 8-8 11-8-3-8-11V5q4 0 8-3ZM8.5 12l2.5 2.5 4.5-5"/></symbol>
+    <symbol id="overview" viewBox="0 0 24 24">
+      <rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/>
+      <rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>
+    </symbol>
+    <symbol id="user" viewBox="0 0 24 24"><circle cx="12" cy="7.5" r="4.3"/><path d="M4 21v-1a8 6 0 0 1 16 0v1"/></symbol>
+    <symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h4l4-9 4 18 4-9h4"/></symbol>
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M21 4v6h-6M3 20v-6h6M20 9a8.6 8.6 0 0 0-16-1m0 7a8.6 8.6 0 0 0 16 1"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
+  </svg>
+  <aside>
+    <div class="brand">
+      <svg class="brandmark" viewBox="0 0 40 40" aria-hidden="true">
+        <rect width="40" height="40" rx="12" fill="#153c35"/>
+        <path d="M10 12h19L11 28h19" fill="none" stroke="#91ebc5" stroke-width="3.6" stroke-linejoin="round"/>
+        <circle cx="10" cy="12" r="3.4" fill="white"/><circle cx="30" cy="28" r="3.4" fill="white"/>
+      </svg>
+      <span>zjunet<span class="suffix">-ng</span></span>
+    </div>
+    <div class="sidebar-title">服务器 <span id="count">—</span></div>
+    <nav id="hosts" aria-label="选择服务器">正在读取…</nav>
+    <select id="host-select" aria-label="选择服务器"></select>
+    <div class="local"><svg><use href="#shield"/></svg>本机控制台 · SSH</div>
+  </aside>
+  <main>
+    <noscript>请启用 JavaScript 后重新打开控制台。</noscript>
+    <header>
+      <h1 id="hostname">校园网控制台</h1>
+      <div class="toolbar">
+        <button id="auto" class="plain" aria-pressed="true"><i class="dot"></i><span>自动更新 · 15 秒</span></button>
+        <button id="reload"><svg><use href="#refresh"/></svg>刷新</button>
+      </div>
+    </header>
+    <nav class="tabs" aria-label="控制台页面">
+      <button data-page="network" aria-current="page"><svg><use href="#overview"/></svg>网络概览</button>
+      <button data-page="account"><svg><use href="#user"/></svg>账号与拨号</button>
+      <button data-page="details"><svg><use href="#pulse"/></svg>诊断详情</button>
+    </nav>
+    <div id="warning" class="notice" role="alert" hidden></div>
+    <div id="feedback" class="notice" role="status" hidden>
+      <span id="result"></span><button id="dismiss" class="plain" aria-label="关闭提示"><svg><use href="#close"/></svg></button>
+    </div>
+    <div id="placeholder" class="panel empty" role="status">
+      <svg><use href="#server"/></svg><h2 id="placeholder-title">正在读取服务器</h2>
+      <p id="placeholder-hint">请稍候…</p>
+    </div>
+    <section id="network" hidden>
+      <article class="panel topology">
+        <div class="summary">
+          <span class="eyebrow">链路状态</span>
+          <h2><i id="health-dot" class="dot"></i><span id="health"></span></h2>
+          <span id="address"></span>
+        </div>
+        <div class="path">
+          <div id="ssh-node"><span><svg><use href="#server"/></svg></span><b>服务器</b><small></small></div>
+          <div id="lan-node"><span><svg><use href="#campus"/></svg></span><b>校园网</b><small></small></div>
+          <div id="ppp-node"><span><svg><use href="#tunnel"/></svg></span><b>PPP 隧道</b><small></small></div>
+          <div id="web-node"><span><svg><use href="#globe"/></svg></span><b>Internet</b><small></small></div>
+        </div>
+      </article>
+      <div class="split">
+        <article class="panel traffic">
+          <div class="row"><h2>流量趋势</h2><small id="interface"></small></div>
+          <div class="rates">
+            <div class="receive"><span><svg><use href="#arrow"/></svg>下载</span><strong id="rx">—</strong> <small id="rx-unit"></small></div>
+            <div class="send"><span><svg><use href="#arrow"/></svg>上传</span><strong id="tx">—</strong> <small id="tx-unit"></small></div>
+          </div>
+          <div class="plot">
+            <div class="scale" aria-hidden="true"><span id="scale-hi"></span><span id="scale-mid"></span><span>0</span></div>
+            <div class="canvas">
+              <svg viewBox="0 0 600 120" preserveAspectRatio="none" role="img" aria-label="当前 PPP 接口最近五分钟的下载和上传速率">
+                <defs>
+                  <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="#22ac88" stop-opacity=".29"/><stop offset="100%" stop-color="#22ac88" stop-opacity=".02"/>
+                  </linearGradient>
+                </defs>
+                <path id="area" fill="url(#fade)"/><path id="down" class="line"/><path id="up" class="line"/>
+              </svg>
+              <div id="plot-hint"></div>
+              <div class="time"><span>5 分钟前</span><span>4 分钟</span><span>3 分钟</span><span>2 分钟</span><span>1 分钟</span><span>现在</span></div>
+            </div>
+          </div>
+          <div class="totals"><span>累计接收 <b id="rx-total"></b></span><span>累计发送 <b id="tx-total"></b></span></div>
+        </article>
+        <article class="panel checks">
+          <div class="row"><h2>连通性检查</h2><button id="probe" class="link">重新探测</button></div>
+          <p>HTTPS 双站探测 <span id="probe-time"></span></p>
+          <div class="row"><span>Debian</span><span id="debian" class="badge"></span></div>
+          <div class="row"><span>百度</span><span id="baidu" class="badge"></span></div>
+          <hr>
+          <div class="row"><h2>路由保护</h2><button class="link" data-go="details">查看详情<svg><use href="#arrow"/></svg></button></div>
+          <div class="row"><span>LNS 主机路由</span><span id="guard" class="badge"></span></div>
+          <div class="row"><span>默认出口</span><b id="default"></b></div>
+        </article>
+      </div>
+      <article class="panel sharing">
+        <span class="avatar"><svg><use href="#user"/></svg></span>
+        <div><h2>共享出口</h2><p id="sharing"></p></div>
+        <button data-go="account">账号与拨号<svg><use href="#arrow"/></svg></button>
+      </article>
+    </section>
+    <section id="account" hidden>
+      <article class="panel">
+        <div class="row"><h2>我的校园网账号</h2><button id="list" class="link"><svg><use href="#refresh"/></svg>刷新列表</button></div>
+        <p>每位 Linux 用户在这台服务器上可保存一个个人账号。</p>
+        <div class="identity">
+          <span class="avatar"><svg><use href="#user"/></svg></span>
+          <div><strong id="who">正在读取…</strong><p id="identity-status"></p></div>
+          <div class="actions">
+            <button class="primary" data-op="add" hidden><svg><use href="#plus"/></svg>新增账号</button>
+            <button data-op="edit" hidden>修改</button>
+            <button data-op="enable" hidden>启用</button>
+            <button data-op="disable" hidden>停用</button>
+            <button class="danger" data-op="delete" hidden>删除</button>
+          </div>
+        </div>
+      </article>
+      <article class="panel">
+        <h2>共享拨号</h2><p id="session"></p>
+        <div class="actions">
+          <button data-op="connect" class="primary">连接</button>
+          <button data-op="disconnect">断开</button>
+          <button data-op="switch">故障切换</button>
+        </div>
+        <p id="eligibility"></p>
+        <hr>
+        <p>出口空闲时可申请连接。持续故障至少 5 分钟且满足巡检条件时，可申请切换。服务器会再次核验。</p>
+        <p>拨号成功后整机共用你的网络额度，退出 SSH 或重启后仍可能继续使用。断开本人共享会尝试恢复原有账号，可能中断整机外网。</p>
+      </article>
+    </section>
+    <section id="details" hidden>
+      <div class="diagnostics">
+        <article class="panel"><h2>服务与接口</h2><dl id="service-info"></dl></article>
+        <article class="panel"><h2>路由与出口</h2><dl id="route-info"></dl></article>
+      </div>
+      <article class="panel">
+        <div class="row"><h2>外网探测</h2><button id="doctor"><svg><use href="#pulse"/></svg>运行诊断</button></div>
+        <p id="probe-summary"></p>
+        <p>通过 PPP 接口发起两次 HTTPS 请求。任一站返回 2xx 或 3xx 即视为可达。诊断不会修改路由或触发重拨。</p>
+      </article>
+    </section>
+    <footer><span id="version"></span><span id="updated"></span></footer>
+  </main>
+  <dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="impact">
+    <form id="operation" autocomplete="off">
+      <div class="row"><h2 id="confirm-title"></h2><button type="button" id="cancel-x" class="plain" aria-label="取消"><svg><use href="#close"/></svg></button></div>
+      <p id="target"></p>
+      <div id="credentials" hidden>
+        <label>校园网账号<input id="username" maxlength="100" autocomplete="off" spellcheck="false" autocapitalize="none"></label>
+        <label>校园网密码<input id="password" type="password" maxlength="128" autocomplete="new-password"></label>
+        <label>确认密码<input id="repeat" type="password" maxlength="128" autocomplete="new-password"></label>
+        <small>仅输入校园网凭据。提交或取消后清空输入框，控制台不保存密码。</small>
+      </div>
+      <p id="impact"></p><p role="alert" id="invalid" hidden></p>
+      <div class="actions"><button id="cancel" type="button">取消</button><button id="apply" type="submit" class="primary"></button></div>
+    </form>
+  </dialog>
+</body>
+</html>

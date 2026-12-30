@@ -24,6 +24,38 @@ LAN = dict(dst=P["nets"][0], dev=P["lan"], gateway=P["gw"])
 
 
 class PathGuard(unittest.TestCase):
+    def test_unverified_default_never_removed(self):
+        import tempfile
+
+        old = dict(GW, metric=0, protocol="static", flags=[])
+        with (
+            tempfile.TemporaryDirectory() as d,
+            patch.object(c, "ROOT", Path(d)),
+            patch.object(c, "secure", lambda f: f.read_bytes()),
+        ):
+            p = dict(P, had_fallback=False, old_network_hash="not-the-backup")
+            self.assertIsNone(pg.stale_default(p, [old]))
+            (Path(d) / "network.before").write_bytes(b"unverified")
+            self.assertIsNone(pg.stale_default(p, [old]))
+            for x in [
+                dict(old, dev="tun0"),
+                dict(old, protocol="dhcp"),
+                dict(old, prefsrc="192.0.2.2"),
+                dict(old, gateway="192.0.2.99"),
+            ]:
+                self.assertIsNone(pg.stale_default(p, [x]))
+                self.assertRaises(c.Error, pg.plan, p, [x])
+
+    def test_metric_restore_race(self):
+        old = dict(GW, metric=0, protocol="static")
+        with (
+            patch.object(c, "routes", return_value=[old]),
+            patch.object(pg, "stale_default", return_value=old),
+            patch.object(c, "run") as run,
+        ):
+            self.assertRaises(c.Error, pg.restore_metric, P, old)
+            run.assert_not_called()
+
     def test_timer_lock(self):
         import cli
 

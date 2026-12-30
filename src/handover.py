@@ -183,8 +183,10 @@ def status(key):
     )
     if busy():
         return label + " · 正在验证或回退"
+    last = c.readj(RUN / "result").get("state", "")
+    suffix = " · 最近操作 " + last if last else ""
     if not enabled(c.managed()):
-        return label + " · 自动恢复未启用或已暂停"
+        return label + " · 自动恢复未启用或已暂停" + suffix
     delay = cooldown()
     info = (
         ("冷却剩余 " + str(delay) + " 秒")
@@ -195,19 +197,20 @@ def status(key):
             else f"故障证据 {elapsed()}/{MIN_DOWN} 秒，未开放换号"
         )
     )
-    last = c.readj(RUN / "result").get("state", "")
-    return label + " · " + info + (" · 最近操作 " + last if last else "")
+    return label + " · " + info + suffix
 
 
 def idle_ready(p):
     from members import idle
 
+    return enabled(p) and idle()
+
+
+def wired_ready(p):
     return (
-        idle()
-        and p["mode"] in ("safe", "rescue")
-        and not (c.ROOT / "account-off.json").exists()
-        and c.get("systemctl", "is-enabled", c.UNIT) == "enabled"
-        and c.get("systemctl", "is-active", c.TIMER) == "active"
+        c.wired(p)
+        and not c.missing(p)
+        and c.get("cat", "/sys/class/net/" + p["lan"] + "/carrier") == "1"
     )
 
 
@@ -222,12 +225,23 @@ def preflight(p, req):
         and not members.guest_state(),
         "拨号状态已改变",
     )
-    c.require(
-        c.wired(p)
-        and not c.missing(p)
-        and c.get("cat", "/sys/class/net/" + p["lan"] + "/carrier") == "1",
-        "物理网卡或校内路由未就绪",
-    )
+    if action == "release":
+        # Withdrawal depends on ownership and the managed LAC, never on
+        # connectivity or the existence of a usable replacement credential.
+        c.require(req["from"] and not req["to"] and not TRIAL.exists(), "无法退出共享")
+        lns, f, sha = m.source()
+        c.require(
+            (lns, str(f), sha) == (p["lns"], p["credential"], p["config_hash"]),
+            "配置已被外部修改，请重新核查",
+        )
+        ids = c.pids("pppd")
+        c.require(
+            len(c.pids("xl2tpd")) <= 1
+            and (not ids or (len(ids) == 1 and c.cmdfile(ids[0]))),
+            "存在其他 PPP 会话，拒绝中断",
+        )
+        return
+    c.require(wired_ready(p), "物理网卡或校内路由未就绪")
     master = m.match(p)
     c.require(
         c.service("LoadCredentialEncrypted") and not TRIAL.exists(),
@@ -251,11 +265,10 @@ def preflight(p, req):
             c.require(idle_ready(p) and not cooldown(), "出口不可用或处于冷却期")
         else:
             qualify(p, MIN_DOWN)
-    elif action in ("fallback", "release"):
+    elif action == "fallback":
         c.require(req["from"] and not req["to"], "没有可回退的个人会话")
         m.crypt("decrypt", c.secure(master))
-        if action == "fallback":
-            qualify(p, FALLBACK)
+        qualify(p, FALLBACK)
     else:
         raise c.Error("未知切换操作")
 
@@ -273,6 +286,8 @@ def enqueue(p, key, kind):
     except BaseException:
         (RUN / "request").unlink(missing_ok=True)
         raise
+    if kind == "release":
+        return "已提交退出申请。撤销个人首选后将尝试恢复原有账号，用 zjunet-ng vpn status 查看结果。"
     return "已提交，需完成联网验证才生效。用 zjunet-ng vpn status 查看结果。"
 
 
@@ -285,12 +300,72 @@ def result(state):
     c.note("共享换号 " + state)
 
 
+def withdraw(p, req):
+    import accounts
+
+    # Keep ownership until the session has stopped. A crash after unlink
+    # must never re-select this account or restart a working replacement.
+    preflight(p, req)
+    c.run("systemctl", "stop", c.UNIT, timeout=40)
+    for _ in range(30):
+        if not c.pids("pppd") and not c.pids("xl2tpd"):
+            break
+        time.sleep(1)
+    accounts.ensure_idle()
+    c.require(choice() == req["from"], "退出时首选账号已变化")
+    SELECT.unlink()
+    reload()
+
+
+def restore_base(p):
+    import manager as m
+    import pathguard as pg
+
+    if (
+        (c.ROOT / "paused").exists()
+        or (c.ROOT / "account-off.json").exists()
+        or not wired_ready(p)
+        or not pg.protected(p)
+    ):
+        result("个人首选已撤销，暂不具备恢复原有拨号的条件")
+        return
+    master = m.match(p)
+    m.crypt("decrypt", c.secure(master))
+    paths = c.service("DropInPaths")
+    c.require(
+        c.service("LoadCredentialEncrypted")
+        and paths
+        and str(SELECT) not in paths
+        and str(TRIAL) not in paths
+        and not TRIAL.exists()
+        and not choice(),
+        "原有拨号配置未生效",
+    )
+    c.run("systemctl", "start", c.UNIT, timeout=35)
+    verify(p, master)
+    result("个人首选已撤销，原有拨号账号已恢复")
+
+
 def recover():
     import manager as m
 
     if not (RUN / "pending").exists():
         return
     req = c.readj(RUN / "pending")
+    if req["kind"] == "release":
+        if choice():
+            try:
+                withdraw(c.managed(), req)
+            except (c.Error, OSError):
+                if choice():
+                    result("退出未完成，个人首选仍保留，请核查后重试")
+                    finish()
+                raise
+        else:
+            reload()
+        result("个人首选已撤销，原有拨号账号尚未通过联网验证")
+        finish()
+        return
     if TRIAL.exists():
         c.require(c.digest(c.secure(TRIAL)) == req.get("reference"), "临时配置已被修改")
         TRIAL.unlink()
@@ -339,7 +414,6 @@ def worker():
         c.require(0 <= int(time.monotonic()) - req["created"] <= 60, "请求已过期")
         preflight(p, req)
         key = req["to"]
-        original = m.match(p)
         if key:
             c.run(
                 "systemd-run",
@@ -367,42 +441,43 @@ def worker():
             "_recover",
         )
         c.run("systemctl", "is-active", "--quiet", "zjunet-ng-safety.timer")
+        if req["kind"] == "release":
+            (RUN / "request").replace(RUN / "pending")
+            c.dump(RUN / "cooldown", {"until": int(time.monotonic()) + COOLDOWN})
+            withdraw(p, req)
+            restore_base(p)
+            finish()
+            return
         if req["kind"] == "switch":
             qualify(p, MIN_DOWN)
         if req["kind"] == "fallback":
             qualify(p, FALLBACK)
-        target = keyfile(key) if key else original
+        target = keyfile(key) if key else m.match(p)
         ref = reference(target)
         req["reference"] = c.digest(ref)
         c.dump(RUN / "request", req)
         (RUN / "request").replace(RUN / "pending")
-        if req["kind"] != "release":
-            TRIAL.parent.mkdir(exist_ok=True, parents=True)
-            c.save(TRIAL, ref)
-            reload()
-            c.require(str(TRIAL) in c.service("DropInPaths"), "试拨配置未加载")
-            if req["kind"] == "switch":
-                qualify(p, MIN_DOWN)
-            elif req["kind"] == "fallback":
-                qualify(p, FALLBACK)
-            else:
-                c.require(idle_ready(p), "共享出口不再空闲")
+        TRIAL.parent.mkdir(exist_ok=True, parents=True)
+        c.save(TRIAL, ref)
+        reload()
+        c.require(str(TRIAL) in c.service("DropInPaths"), "试拨配置未加载")
+        if req["kind"] == "switch":
+            qualify(p, MIN_DOWN)
+        elif req["kind"] == "fallback":
+            qualify(p, FALLBACK)
+        else:
+            c.require(idle_ready(p), "共享出口不再空闲")
         c.dump(RUN / "cooldown", {"until": int(time.monotonic()) + COOLDOWN})
         (RUN / "cycling").touch()
-        if req["kind"] == "release":
-            SELECT.unlink()
-            reload()
         m.cycle()
         verify(p, target)
-        if req["kind"] != "release":
-            if key:
-                c.save(SELECT, ref)
-            else:
-                SELECT.unlink()
-            TRIAL.unlink()
-            reload()
         if key:
-            (c.ROOT / "paused").unlink(missing_ok=True)
+            c.save(SELECT, ref)
+        else:
+            SELECT.unlink()
+        TRIAL.unlink()
+        reload()
+        if key:
             result("新账号已验证并设为开机首选")
         else:
             result("原有拨号账号已恢复")

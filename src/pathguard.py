@@ -109,6 +109,75 @@ def add(*args):
     c.run("ip", "-4", "route", "add", *args)
 
 
+def stale_default(p, rows):
+    """Recognize only the exact pre-migration networkd Gateway= route."""
+    defaults = [
+        r for r in rows if r.get("dst") == "default" and r.get("dev") != p["ppp"]
+    ]
+    low = [r for r in defaults if r.get("metric", 0) == 0]
+    if not low or p.get("had_fallback") is not False or p.get("metric") != 600:
+        return None
+    old = low[0]
+    if (
+        len(low) != 1
+        or old.get("dev") != p["lan"]
+        or old.get("gateway") != p["gw"]
+        or old.get("protocol") != "static"
+        or old.get("flags")
+        or set(old) - {"dst", "dev", "gateway", "protocol", "flags", "metric"}
+    ):
+        return None
+    # Both the original file and the current managed plan must be intact.
+    snapshot = c.ROOT / "network.before"
+    if not snapshot.exists():
+        return None
+    data = c.secure(snapshot)
+    if c.digest(data) != p.get("old_network_hash"):
+        return None
+    cfg = n.static(data)
+    if (
+        cfg["metric"] != 0
+        or cfg["nets"]
+        or any(cfg[k] != p[k] for k in ("gw", "lan", "cidr"))
+    ):
+        return None
+    if c.digest(n.propose(data, p["nets"])) != p["network_hash"]:
+        return None
+    return old
+
+
+def restore_metric(p, old):
+    # Keep the wired SSH return path available throughout. Never replace
+    # the default route wholesale or delete a route on a different device.
+    rows = c.routes("show")
+    original = stale_default(p, rows)
+    c.require(original == old, "恢复过程中备用路由变化")
+    c.require(
+        plan(p, [r for r in rows if r is not original]) == ([], False)
+        and c.via(p["gw"]) == p["lan"]
+        and c.via(p["lns"]) == p["lan"]
+        and n.wired(p)
+        and c.get("cat", "/sys/class/net/" + p["lan"] + "/carrier") == "1",
+        "备用路由或有线状态未确认，保留原路由",
+    )
+    c.run(
+        "ip",
+        "-4",
+        "route",
+        "del",
+        "default",
+        "via",
+        p["gw"],
+        "dev",
+        p["lan"],
+        "proto",
+        "static",
+        "metric",
+        "0",
+    )
+    c.note("检测到旧版网关配置，已恢复有线备用路由的优先级")
+
+
 def reconcile(p, repair=True):
     check(p)
     have = pins(p)
@@ -120,7 +189,9 @@ def reconcile(p, repair=True):
         if True not in have and (not up or c.via(p["lns"]) == p["ppp"]):
             add(*pin(p, True))
         return "carrier-down" if not up else "address-or-gateway"
-    missing, default = plan(p, c.routes("show"))
+    rows = c.routes("show")
+    old = stale_default(p, rows) if repair else None
+    missing, default = plan(p, [r for r in rows if r is not old])
     if False not in have:
         add(*pin(p, False))
         c.note("LNS 有线主机路由已补回")
@@ -146,6 +217,8 @@ def reconcile(p, repair=True):
                 str(p["metric"]),
             )
         c.note(f"补回校内路由 {len(missing)} 条，备用默认路由 {int(default)} 条")
+    if old is not None:
+        restore_metric(p, old)
     return "ready" if c.wired(p) else "lan-incomplete"
 
 

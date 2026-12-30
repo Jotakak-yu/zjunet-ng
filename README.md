@@ -2,9 +2,15 @@
 
 浙江大学实验室有线校园网管理工具。保留 [QSCTech/zjunet](https://github.com/QSCTech/zjunet) 的常用命令习惯。适用于 Debian 12、systemd 252、NetworkManager 或简单静态 systemd-networkd（仅在线迁移）、单物理默认网关、单个 CHAP L2TP 连接和 ppp0。暂不支持 WLAN、叠加多拨或共享其他 VPN 的 xl2tpd 实例。
 
+## 0.3.5 更新
+
+- [Windows 图形控制台](gui/README.md) 在本机通过 SSH 管理多台服务器，支持真实流量趋势、外网诊断、个人账号和共享拨号操作。服务器无需开放网页端口。
+- 已启用 route protect 的 networkd 迁移主机在断线后若重新出现迁移前的 Gateway= 路由，safe 和 rescue 会核对原始快照、网卡、网关、地址、目标网段和配置摘要，再补回有线路由。确认备用网关已就位后才删除同设备、同网关的旧静态 metric 0 默认路由。无法确认时保留冲突并报告原因。
+- 管理员暂停期间禁止空闲拨号。当前提供共享出口的用户即使遇到物理断线也可申请退出，撤销个人首选后才尝试恢复原有账号。回退凭据保留当前巡检模式，迁移回退先校验快照与受管配置。
+
 ## 安装和状态
 
-### 0.3.4 的共享出口与个人权限
+### 共享出口与个人权限
 
 **校园网账号没有管理员等级。** sudo 是 Linux 的管理权限。每个独立 Linux 登录用户可保存一个个人账号，整机同时使用一个外网出口。原有拨号账号是接管或初始化时的整机配置，NG 不推断它归哪个 Linux 用户所有。不加 sudo 管本人凭据。加 sudo 维护原有配置、路由和服务。管理员先完成原生配置和接管，再一次性启用本机服务和安全巡检。
 
@@ -50,14 +56,14 @@ sudo zjunet-ng watch safe
 
 ```bash
 sh build.sh
-sudo dpkg -i ./zjunet-ng_0.3.4_all.deb
+sudo dpkg -i ./zjunet-ng_0.3.5_all.deb
 zjunet-ng
 zjunet-ng status
 zjunet-ng doctor --json
 zjunet-ng route
 ```
 
-先用 apt-get -s install ./zjunet-ng_0.3.4_all.deb 查看缺失依赖，避免在没有维护窗口时升级系统组件。此包不安装旧版脚本，不覆盖 /usr/bin/zjunet，安装时不开启巡检、不启动拨号。无参数进入菜单。修改系统需使用 sudo，凭据只在受信任终端中隐藏输入。原项目的历史代码在 legacy/，只供比对，不要运行其安装器或账号命令。
+先用 apt-get -s install ./zjunet-ng_0.3.5_all.deb 查看缺失依赖，避免在没有维护窗口时升级系统组件。此包不安装旧版脚本，不覆盖 /usr/bin/zjunet，安装时不开启巡检、不启动拨号。无参数进入菜单。修改系统需使用 sudo，凭据只在受信任终端中隐藏输入。原项目的历史代码在 legacy/，只供比对，不要运行其安装器或账号命令。
 
 ## 选择一条路径
 
